@@ -9,6 +9,7 @@ public enum PDFExportError: LocalizedError, Equatable {
     case documentUnavailable
     case contextCreationFailed
     case invalidPageRange
+    case textLayoutFailed
 
     public var errorDescription: String? {
         switch self {
@@ -18,6 +19,8 @@ public enum PDFExportError: LocalizedError, Equatable {
             return "Não foi possível criar o contexto de renderização do PDF."
         case .invalidPageRange:
             return "O intervalo de páginas especificado é inválido."
+        case .textLayoutFailed:
+            return "Não foi possível organizar o texto da nota para exportação em PDF."
         }
     }
 }

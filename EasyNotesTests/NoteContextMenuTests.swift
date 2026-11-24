@@ -704,7 +704,9 @@ final class NoteContextMenuTests: XCTestCase {
         let exportURL = dir.appendingPathComponent(noteB.suggestedPDFName)
         try viewModel.exportPDF(for: noteB, to: exportURL)
         XCTAssertTrue(FileManager.default.fileExists(atPath: exportURL.path))
-        XCTAssertEqual(PDFDocument(url: exportURL)?.pageCount, 1)
+        let exportedPDF = try XCTUnwrap(PDFDocument(url: exportURL))
+        XCTAssertEqual(exportedPDF.pageCount, 2)
+        XCTAssertTrue(try XCTUnwrap(exportedPDF.page(at: 1)?.string).contains(noteB.content))
 
         // 5. Remove cover then apply JPEG cover (FEAT-03 contract), preserving emoji.
         try viewModel.removeCover(for: noteB)

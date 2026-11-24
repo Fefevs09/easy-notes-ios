@@ -270,8 +270,10 @@ class NoteViewModelTests: XCTestCase {
             XCTAssertEqual(reopened.suggestedPDFName, expected + ".pdf")
             let destination = folder.appendingPathComponent(reopened.suggestedPDFName)
             try viewModel.exportPDF(for: reopened, to: destination)
-            XCTAssertEqual(PDFDocument(url: destination)?.pageCount, 1)
+            let exportedPDF = try XCTUnwrap(PDFDocument(url: destination))
+            XCTAssertEqual(exportedPDF.pageCount, id == commonID ? 2 : 1)
             if id == commonID {
+                XCTAssertTrue(try XCTUnwrap(exportedPDF.page(at: 1)?.string).contains("Texto"))
                 XCTAssertEqual(reopened.content, "Texto")
             } else {
                 XCTAssertEqual(reopened.pdfData, try Data(contentsOf: source))

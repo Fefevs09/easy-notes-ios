@@ -3,6 +3,7 @@ import CoreData
 import Combine
 import SwiftUI
 import PDFKit
+import CoreText
 import UniformTypeIdentifiers
 
 public enum FilterType: Hashable {
@@ -558,25 +559,54 @@ public class NoteViewModel: ObservableObject {
             throw PDFExportError.contextCreationFailed
         }
 
-        for pageIndex in pagesToExport {
-            guard let page = sourceDoc.page(at: pageIndex) else { continue }
-            let mediaBox = page.bounds(for: .mediaBox)
-            let transform = page.transform(for: .mediaBox)
-            var outputBox = mediaBox.applying(transform)
-            context.beginPage(mediaBox: &outputBox)
-            context.saveGState()
-            page.draw(with: .mediaBox, to: context)
-            context.restoreGState()
-            context.saveGState()
-            context.concatenate(transform)
-            if options.includeGrid {
-                renderGrid(for: note, in: mediaBox, into: context)
+        let hasText = !note.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let textOnly = hasText && note.pdfData == nil && (note.strokes?.count ?? 0) == 0
+            && (note.shapes?.count ?? 0) == 0
+            && (note.editorImages?.count ?? 0) == 0 && (note.textBlocks?.count ?? 0) == 0
+            && (!options.includeGrid || note.gridStyle == GridStyle.none.rawValue)
+        if !(textOnly && options.pageRange == nil) {
+            for pageIndex in pagesToExport {
+                guard let page = sourceDoc.page(at: pageIndex) else { continue }
+                let mediaBox = page.bounds(for: .mediaBox)
+                let transform = page.transform(for: .mediaBox)
+                var outputBox = mediaBox.applying(transform)
+                context.beginPage(mediaBox: &outputBox)
+                context.saveGState()
+                page.draw(with: .mediaBox, to: context)
+                context.restoreGState()
+                context.saveGState()
+                context.concatenate(transform)
+                if options.includeGrid {
+                    renderGrid(for: note, in: mediaBox, into: context)
             }
-            renderEditorImages(for: note, pageIndex: pageIndex, into: context)
-            renderPageDrawings(for: note, pageIndex: pageIndex, mediaBox: mediaBox, into: context)
-            renderTextBlocks(for: note, pageIndex: pageIndex, into: context)
-            context.restoreGState()
-            context.endPage()
+                renderEditorImages(for: note, pageIndex: pageIndex, into: context)
+                renderPageDrawings(for: note, pageIndex: pageIndex, mediaBox: mediaBox, into: context)
+                renderTextBlocks(for: note, pageIndex: pageIndex, into: context)
+                context.restoreGState()
+                context.endPage()
+            }
+        }
+        if hasText && options.pageRange == nil {
+            let text = NSAttributedString(string: note.content, attributes: [
+                .font: NSFont.systemFont(ofSize: 12),
+                .foregroundColor: NSColor.black
+            ])
+            let framesetter = CTFramesetterCreateWithAttributedString(text)
+            var offset = 0
+            var mediaBox = CGRect(origin: .zero, size: NoteOrientation.portrait.pageSize)
+            let textBounds = mediaBox.insetBy(dx: 48, dy: 48)
+            let path = CGPath(rect: textBounds, transform: nil)
+            while offset < text.length {
+                let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: offset, length: 0), path, nil)
+                let length = CTFrameGetVisibleStringRange(frame).length
+                guard length > 0 else { throw PDFExportError.textLayoutFailed }
+                context.beginPage(mediaBox: &mediaBox)
+                context.setFillColor(NSColor.white.cgColor)
+                context.fill(mediaBox)
+                CTFrameDraw(frame, context)
+                context.endPage()
+                offset += length
+            }
         }
         context.closePDF()
 
