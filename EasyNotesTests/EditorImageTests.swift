@@ -423,12 +423,17 @@ final class EditorImageTests: XCTestCase {
         func magentaSamplesOnOutline(of shape: ShapeObject) -> [CGPoint] {
             let rect = shapeRect(for: shape)
             let inset = max(4, CGFloat(shape.strokeWidth) * 0.35)
-            return [
-                CGPoint(x: rect.minX + inset, y: rect.midY),
-                CGPoint(x: rect.maxX - inset, y: rect.midY),
-                CGPoint(x: rect.midX, y: rect.minY + inset),
-                CGPoint(x: rect.midX, y: rect.maxY - inset),
-            ]
+            let inner = rect.insetBy(dx: inset, dy: inset)
+            var points: [CGPoint] = []
+            let steps = 5
+            for i in 0...steps {
+                let t = CGFloat(i) / CGFloat(steps)
+                points.append(CGPoint(x: inner.minX + t * inner.width, y: inner.minY))
+                points.append(CGPoint(x: inner.minX + t * inner.width, y: inner.maxY))
+                points.append(CGPoint(x: inner.minX, y: inner.minY + t * inner.height))
+                points.append(CGPoint(x: inner.maxX, y: inner.minY + t * inner.height))
+            }
+            return points
         }
 
         func rasterizedPDFPage(_ page: PDFPage, size: CGSize) throws -> NSImage {
@@ -528,7 +533,7 @@ final class EditorImageTests: XCTestCase {
         XCTAssertNotNil(PageThumbnail.renderThumbnail(for: activePage, note: note, pageIndex: 1))
         XCTAssertGreaterThan(try Data(contentsOf: url).count, note.pdfData?.count ?? 0)
         try checkExportedDrawings(
-            on: exportedPage, rotationPage: exportedPage, overlayMediaBox: mediaBox,
+            on: exportedPage, rotationPage: page, overlayMediaBox: mediaBox,
             surface: "export-raster", greenOverlay: strokeOverlayMid, shape: shape
         )
         let otherPage = try XCTUnwrap(export.page(at: 0))
