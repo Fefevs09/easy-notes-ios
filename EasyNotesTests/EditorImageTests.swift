@@ -387,18 +387,10 @@ final class EditorImageTests: XCTestCase {
             return try pixel(in: image, at: CGPoint(x: x, y: y), width: size.width, height: size.height)
         }
 
-        func checkRenderedDrawings(on page: PDFPage, note: Note?, pageIndex: Int, surface: String,
-                                   greenOverlay: CGPoint, magentaOverlay: CGPoint,
-                                   exportThumbnail: Bool = false) throws {
-            let image: NSImage
-            let size: CGSize
-            if exportThumbnail {
-                size = CGSize(width: 500, height: 400)
-                image = page.thumbnail(of: size, for: .mediaBox)
-            } else {
-                image = PageThumbnail.renderThumbnail(for: page, note: try XCTUnwrap(note), pageIndex: pageIndex)
-                size = image.size
-            }
+        func checkRenderedDrawings(on page: PDFPage, note: Note, pageIndex: Int, surface: String,
+                                   greenOverlay: CGPoint, magentaOverlay: CGPoint) throws {
+            let image = PageThumbnail.renderThumbnail(for: page, note: note, pageIndex: pageIndex)
+            let size = image.size
             let green = try colorOnRenderedPage(greenOverlay, page: page, image: image, size: size)
             let magenta = try colorOnRenderedPage(magentaOverlay, page: page, image: image, size: size)
             assertColor(green, greenMinusRed: 0.45, surface: surface, label: "green")
@@ -415,7 +407,6 @@ final class EditorImageTests: XCTestCase {
 
         let strokeOverlayMid = overlayMidpoint(for: stroke.points)
         let shapeOverlayMid = overlayMidpoint(for: shape.points)
-        let shapeOverlayStart = deserializeStrokePoints(shape.points).first ?? shapeOverlayMid
         let shapeMagentaOverlay = overlayOutlineProbe(for: shape)
         let expectedImageFrame = EditorImageMedia.placement(
             for: try EditorImageMedia.decode(png).size,
@@ -448,9 +439,8 @@ final class EditorImageTests: XCTestCase {
         XCTAssertNotNil(PageThumbnail.renderThumbnail(for: activePage, note: note, pageIndex: 1))
         XCTAssertGreaterThan(try Data(contentsOf: url).count, note.pdfData?.count ?? 0)
         try checkRenderedDrawings(
-            on: exportedPage, note: nil, pageIndex: 1, surface: "export-raster",
-            greenOverlay: strokeOverlayMid, magentaOverlay: shapeMagentaOverlay,
-            exportThumbnail: true
+            on: exportedPage, note: note, pageIndex: 1, surface: "export-raster",
+            greenOverlay: strokeOverlayMid, magentaOverlay: shapeMagentaOverlay
         )
         let otherPage = try XCTUnwrap(export.page(at: 0))
         let blank = otherPage.thumbnail(of: CGSize(width: 224, height: 296), for: .mediaBox)
