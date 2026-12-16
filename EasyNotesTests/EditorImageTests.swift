@@ -448,10 +448,16 @@ final class EditorImageTests: XCTestCase {
             )
             assertColor(green, greenMinusRed: 0.45, surface: surface, label: "green")
             let shapeKind = ShapeKind(rawValue: shape.kind) ?? .rectangle
-            let outline = sampleShapePolyline(
-                kind: shapeKind,
-                points: deserializeStrokePoints(shape.points)
+            let shapePoints = deserializeStrokePoints(shape.points)
+            let outline = sampleShapePolyline(kind: shapeKind, points: shapePoints)
+            let rect = shapeRect(for: shape)
+            let interiorProbe = CGPoint(x: rect.midX, y: rect.midY)
+            let interior = try colorOnExportedThumbnail(
+                interiorProbe, rotationPage: rotationPage, overlayMediaBox: overlayMediaBox,
+                image: image, size: size
             )
+            let interiorRG = interior.redComponent - interior.greenComponent
+            let interiorBG = interior.blueComponent - interior.greenComponent
             var magentaFound = false
             let exportProbes = stride(from: 0, to: outline.count, by: max(1, outline.count / 12)).map { outline[$0] }
             for probe in exportProbes + magentaSamplesOnOutline(of: shape) {
@@ -459,8 +465,9 @@ final class EditorImageTests: XCTestCase {
                     probe, rotationPage: rotationPage, overlayMediaBox: overlayMediaBox,
                     image: image, size: size
                 )
-                if color.redComponent - color.greenComponent > 0.45,
-                   color.blueComponent - color.greenComponent > 0.45 {
+                let rg = color.redComponent - color.greenComponent
+                let bg = color.blueComponent - color.greenComponent
+                if rg > max(0.45, interiorRG + 0.35), bg > max(0.45, interiorBG + 0.35) {
                     magentaFound = true
                     break
                 }
