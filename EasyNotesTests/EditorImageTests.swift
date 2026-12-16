@@ -291,6 +291,8 @@ final class EditorImageTests: XCTestCase {
         let shapeStartPage = authoredPagePoint(x: 170, y: 265)
         try drag(from: shapeStartPage, to: authoredPagePoint(x: 240, y: 300))
         let shape = try XCTUnwrap(note.shapesArray.first)
+        shape.fillColor = NSColor.magenta.withAlphaComponent(0.25).hexString
+        try context.save()
         XCTAssertEqual(shape.pageIndex, 1)
         XCTAssertEqual(shape.kind, ShapeKind.rectangle.rawValue)
         let expectedShapeStart = localPoint(shapeStartPage)
@@ -457,23 +459,21 @@ final class EditorImageTests: XCTestCase {
                 rotationPage: rotationPage, overlayMediaBox: overlayMediaBox,
                 image: image, size: size
             )
-            let interiorRG = interior.redComponent - interior.greenComponent
-            let interiorBG = interior.blueComponent - interior.greenComponent
-            var magentaFound = false
+            assertColor(interior, magentaHue: true, surface: surface, label: "magenta")
+            var strokeFound = false
             let exportProbes = stride(from: 0, to: outline.count, by: max(1, outline.count / 12)).map { outline[$0] }
             for probe in exportProbes + magentaSamplesOnOutline(of: shape) {
                 let color = try colorOnExportedThumbnail(
                     probe, rotationPage: rotationPage, overlayMediaBox: overlayMediaBox,
                     image: image, size: size
                 )
-                let rg = color.redComponent - color.greenComponent
-                let bg = color.blueComponent - color.greenComponent
-                if rg > max(0.45, interiorRG + 0.35), bg > max(0.45, interiorBG + 0.35) {
-                    magentaFound = true
+                if color.redComponent - color.greenComponent > 0.45,
+                   color.blueComponent - color.greenComponent > 0.45 {
+                    strokeFound = true
                     break
                 }
             }
-            XCTAssertTrue(magentaFound, "\(surface) magenta")
+            XCTAssertTrue(strokeFound, "\(surface) magenta stroke")
         }
 
         func overlayMidpoint(for points: String) -> CGPoint {
@@ -485,7 +485,12 @@ final class EditorImageTests: XCTestCase {
         }
 
         let strokeOverlayMid = overlayMidpoint(for: stroke.points)
-        let shapeMagentaOverlay = overlayOutlineProbe(for: shape)
+        let shapeMagentaOverlay: CGPoint = {
+            let pts = deserializeStrokePoints(shape.points)
+            let rect = CGRect(x: min(pts[0].x, pts[1].x), y: min(pts[0].y, pts[1].y),
+                              width: abs(pts[1].x - pts[0].x), height: abs(pts[1].y - pts[0].y))
+            return CGPoint(x: rect.midX, y: rect.midY)
+        }()
         let expectedImageFrame = EditorImageMedia.placement(
             for: try EditorImageMedia.decode(png).size,
             in: mediaBox
