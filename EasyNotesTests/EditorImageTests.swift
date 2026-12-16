@@ -436,49 +436,25 @@ final class EditorImageTests: XCTestCase {
             return points
         }
 
-        func rasterizedPDFPage(_ page: PDFPage, size: CGSize) throws -> NSImage {
-            let pixelWide = max(1, Int(size.width.rounded(.up)))
-            let pixelHigh = max(1, Int(size.height.rounded(.up)))
-            let bitmap = try XCTUnwrap(NSBitmapImageRep(
-                bitmapDataPlanes: nil, pixelsWide: pixelWide, pixelsHigh: pixelHigh,
-                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-                isPlanar: false, colorSpaceName: .deviceRGB,
-                bytesPerRow: 0, bitsPerPixel: 0
-            ))
-            bitmap.size = size
-            let graphics = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: bitmap))
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = graphics
-            let media = page.bounds(for: .mediaBox)
-            let transform = page.transform(for: .mediaBox)
-            let displayBounds = media.applying(transform)
-            let context = graphics.cgContext
-            context.setFillColor(NSColor.white.cgColor)
-            context.fill(CGRect(origin: .zero, size: size))
-            context.saveGState()
-            context.scaleBy(x: size.width / displayBounds.width, y: size.height / displayBounds.height)
-            context.translateBy(x: -displayBounds.minX, y: -displayBounds.minY)
-            page.draw(with: .mediaBox, to: context)
-            context.restoreGState()
-            NSGraphicsContext.restoreGraphicsState()
-            let image = NSImage(size: size)
-            image.addRepresentation(bitmap)
-            return image
-        }
-
         func checkExportedDrawings(on exportedPage: PDFPage, rotationPage: PDFPage,
                                    overlayMediaBox: CGRect, surface: String,
                                    greenOverlay: CGPoint, shape: ShapeObject) throws {
             let rasterSize = CGSize(width: 500, height: 400)
-            let image = try rasterizedPDFPage(exportedPage, size: rasterSize)
+            let image = exportedPage.thumbnail(of: rasterSize, for: .mediaBox)
             let size = image.size
             let green = try colorOnExportedThumbnail(
                 greenOverlay, rotationPage: rotationPage, overlayMediaBox: overlayMediaBox,
                 image: image, size: size
             )
             assertColor(green, greenMinusRed: 0.45, surface: surface, label: "green")
+            let shapeKind = ShapeKind(rawValue: shape.kind) ?? .rectangle
+            let outline = sampleShapePolyline(
+                kind: shapeKind,
+                points: deserializeStrokePoints(shape.points)
+            )
             var magentaFound = false
-            for probe in magentaSamplesOnOutline(of: shape) {
+            let exportProbes = stride(from: 0, to: outline.count, by: max(1, outline.count / 12)).map { outline[$0] }
+            for probe in exportProbes + magentaSamplesOnOutline(of: shape) {
                 let color = try colorOnExportedThumbnail(
                     probe, rotationPage: rotationPage, overlayMediaBox: overlayMediaBox,
                     image: image, size: size
