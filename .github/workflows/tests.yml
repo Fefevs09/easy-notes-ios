@@ -32,8 +32,9 @@ jobs:
             echo EOF
           } >> "$GITHUB_OUTPUT"
 
-      - name: Cache DerivedData
-        uses: actions/cache@v4
+      - name: Restore DerivedData cache
+        id: deriveddata-cache
+        uses: actions/cache/restore@v4
         with:
           path: DerivedData
           key: ${{ runner.os }}-xcode-${{ steps.xcode.outputs.version }}-${{ hashFiles('**/*.swift', '**/*.pbxproj') }}
@@ -57,6 +58,13 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             -parallel-testing-enabled NO \
             2>&1 | tee xcodebuild-test.log
+
+      - name: Save DerivedData cache
+        if: always() && steps.deriveddata-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: DerivedData
+          key: ${{ steps.deriveddata-cache.outputs.cache-primary-key }}
 
       - name: Upload xcresult on failure
         if: failure()
