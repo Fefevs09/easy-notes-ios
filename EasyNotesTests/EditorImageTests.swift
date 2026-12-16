@@ -375,11 +375,12 @@ final class EditorImageTests: XCTestCase {
 
         func colorOnRenderedPage(_ overlayPoint: CGPoint, page: PDFPage,
                                  image: NSImage, size: CGSize) throws -> NSColor {
+            let pageMediaBox = page.bounds(for: .mediaBox)
             let transform = page.transform(for: .mediaBox)
-            let displayBounds = mediaBox.applying(transform)
+            let displayBounds = pageMediaBox.applying(transform)
             let native = CGPoint(
-                x: mediaBox.minX + overlayPoint.x,
-                y: mediaBox.minY + overlayPoint.y
+                x: pageMediaBox.minX + overlayPoint.x,
+                y: pageMediaBox.minY + overlayPoint.y
             )
             let display = native.applying(transform)
             let x = (display.x - displayBounds.minX) / displayBounds.width * size.width
@@ -397,6 +398,17 @@ final class EditorImageTests: XCTestCase {
             assertColor(magenta, magentaHue: true, surface: surface, label: "magenta")
         }
 
+        func checkExportedDrawings(on page: PDFPage, surface: String,
+                                   greenOverlay: CGPoint, magentaOverlay: CGPoint) throws {
+            let rasterSize = CGSize(width: 500, height: 400)
+            let image = page.thumbnail(of: rasterSize, for: .mediaBox)
+            let size = image.size
+            let green = try colorOnRenderedPage(greenOverlay, page: page, image: image, size: size)
+            let magenta = try colorOnRenderedPage(magentaOverlay, page: page, image: image, size: size)
+            assertColor(green, greenMinusRed: 0.45, surface: surface, label: "green")
+            assertColor(magenta, magentaHue: true, surface: surface, label: "magenta")
+        }
+
         func overlayMidpoint(for points: String) -> CGPoint {
             let pts = deserializeStrokePoints(points)
             guard let first = pts.first, let last = pts.last else {
@@ -406,7 +418,6 @@ final class EditorImageTests: XCTestCase {
         }
 
         let strokeOverlayMid = overlayMidpoint(for: stroke.points)
-        let shapeOverlayMid = overlayMidpoint(for: shape.points)
         let shapeMagentaOverlay = overlayOutlineProbe(for: shape)
         let expectedImageFrame = EditorImageMedia.placement(
             for: try EditorImageMedia.decode(png).size,
@@ -438,8 +449,8 @@ final class EditorImageTests: XCTestCase {
         XCTAssertEqual(exportedPage.bounds(for: .mediaBox).size, CGSize(width: 500, height: 400))
         XCTAssertNotNil(PageThumbnail.renderThumbnail(for: activePage, note: note, pageIndex: 1))
         XCTAssertGreaterThan(try Data(contentsOf: url).count, note.pdfData?.count ?? 0)
-        try checkRenderedDrawings(
-            on: exportedPage, note: note, pageIndex: 1, surface: "export-raster",
+        try checkExportedDrawings(
+            on: exportedPage, surface: "export-raster",
             greenOverlay: strokeOverlayMid, magentaOverlay: shapeMagentaOverlay
         )
         let otherPage = try XCTUnwrap(export.page(at: 0))
