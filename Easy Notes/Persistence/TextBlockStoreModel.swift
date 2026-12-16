@@ -1,7 +1,7 @@
 import CoreData
 
 extension CoreDataStack {
-    static func addTextBlockEntity(to model: NSManagedObjectModel) {
+    static func addTextBlockEntity(to model: NSManagedObjectModel, includeRichTextData: Bool = true) {
         guard let noteEntity = model.entitiesByName["Note"] else { return }
 
         let textBlockEntity = NSEntityDescription()
@@ -42,7 +42,7 @@ extension CoreDataStack {
         noteToTextBlocks.inverseRelationship = textBlockToNote
         textBlockToNote.inverseRelationship = noteToTextBlocks
 
-        textBlockEntity.properties = [
+        var properties: [NSPropertyDescription] = [
             attribute("id", type: .UUIDAttributeType),
             attribute("text", type: .stringAttributeType, defaultValue: ""),
             attribute("x", type: .doubleAttributeType, defaultValue: 0.0),
@@ -56,6 +56,14 @@ extension CoreDataStack {
             attribute("updatedAt", type: .dateAttributeType),
             textBlockToNote
         ]
+        if includeRichTextData {
+            let richTextData = NSAttributeDescription()
+            richTextData.name = "richTextData"
+            richTextData.attributeType = .binaryDataAttributeType
+            richTextData.isOptional = true
+            properties.insert(richTextData, at: properties.count - 1)
+        }
+        textBlockEntity.properties = properties
 
         noteEntity.properties.append(noteToTextBlocks)
         model.entities.append(textBlockEntity)
