@@ -405,10 +405,10 @@ final class EditorImageTests: XCTestCase {
             assertColor(magenta, magentaHue: true, surface: surface, label: "magenta")
         }
 
-        func colorOnExportedThumbnail(_ overlayPoint: CGPoint, exportedPage: PDFPage,
+        func colorOnExportedThumbnail(_ overlayPoint: CGPoint, rotationPage: PDFPage,
                                       overlayMediaBox: CGRect, image: NSImage,
                                       size: CGSize) throws -> NSColor {
-            let transform = exportedPage.transform(for: .mediaBox)
+            let transform = rotationPage.transform(for: .mediaBox)
             let displayBounds = overlayMediaBox.applying(transform)
             let native = CGPoint(
                 x: overlayMediaBox.minX + overlayPoint.x,
@@ -431,20 +431,51 @@ final class EditorImageTests: XCTestCase {
             ]
         }
 
-        func checkExportedDrawings(on exportedPage: PDFPage, overlayMediaBox: CGRect, surface: String,
+        func rasterizedPDFPage(_ page: PDFPage, size: CGSize) throws -> NSImage {
+            let pixelWide = max(1, Int(size.width.rounded(.up)))
+            let pixelHigh = max(1, Int(size.height.rounded(.up)))
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: pixelWide, pixelsHigh: pixelHigh,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                isPlanar: false, colorSpaceName: .deviceRGB,
+                bytesPerRow: 0, bitsPerPixel: 0
+            ))
+            bitmap.size = size
+            let graphics = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: bitmap))
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = graphics
+            let media = page.bounds(for: .mediaBox)
+            let transform = page.transform(for: .mediaBox)
+            let displayBounds = media.applying(transform)
+            let context = graphics.cgContext
+            context.setFillColor(NSColor.white.cgColor)
+            context.fill(CGRect(origin: .zero, size: size))
+            context.saveGState()
+            context.scaleBy(x: size.width / displayBounds.width, y: size.height / displayBounds.height)
+            context.translateBy(x: -displayBounds.minX, y: -displayBounds.minY)
+            page.draw(with: .mediaBox, to: context)
+            context.restoreGState()
+            NSGraphicsContext.restoreGraphicsState()
+            let image = NSImage(size: size)
+            image.addRepresentation(bitmap)
+            return image
+        }
+
+        func checkExportedDrawings(on exportedPage: PDFPage, rotationPage: PDFPage,
+                                   overlayMediaBox: CGRect, surface: String,
                                    greenOverlay: CGPoint, shape: ShapeObject) throws {
             let rasterSize = CGSize(width: 500, height: 400)
-            let image = exportedPage.thumbnail(of: rasterSize, for: .mediaBox)
+            let image = try rasterizedPDFPage(exportedPage, size: rasterSize)
             let size = image.size
             let green = try colorOnExportedThumbnail(
-                greenOverlay, exportedPage: exportedPage, overlayMediaBox: overlayMediaBox,
+                greenOverlay, rotationPage: rotationPage, overlayMediaBox: overlayMediaBox,
                 image: image, size: size
             )
             assertColor(green, greenMinusRed: 0.45, surface: surface, label: "green")
             var magentaFound = false
             for probe in magentaSamplesOnOutline(of: shape) {
                 let color = try colorOnExportedThumbnail(
-                    probe, exportedPage: exportedPage, overlayMediaBox: overlayMediaBox,
+                    probe, rotationPage: rotationPage, overlayMediaBox: overlayMediaBox,
                     image: image, size: size
                 )
                 if color.redComponent - color.greenComponent > 0.45,
@@ -497,8 +528,8 @@ final class EditorImageTests: XCTestCase {
         XCTAssertNotNil(PageThumbnail.renderThumbnail(for: activePage, note: note, pageIndex: 1))
         XCTAssertGreaterThan(try Data(contentsOf: url).count, note.pdfData?.count ?? 0)
         try checkExportedDrawings(
-            on: exportedPage, overlayMediaBox: mediaBox, surface: "export-raster",
-            greenOverlay: strokeOverlayMid, shape: shape
+            on: exportedPage, rotationPage: exportedPage, overlayMediaBox: mediaBox,
+            surface: "export-raster", greenOverlay: strokeOverlayMid, shape: shape
         )
         let otherPage = try XCTUnwrap(export.page(at: 0))
         let blank = otherPage.thumbnail(of: CGSize(width: 224, height: 296), for: .mediaBox)
