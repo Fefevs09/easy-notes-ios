@@ -1296,18 +1296,30 @@ struct NoteThumbnailView: View {
                             let points = deserializePoints(stroke.points)
                             guard !points.isEmpty else { continue }
 
-                            var path = Path()
-                            path.move(to: points[0])
-                            for i in 1..<points.count {
-                                path.addLine(to: points[i])
-                            }
+                            if let pressure = StrokePressure.samples(in: stroke.points, pointCount: points.count) {
+                                context.withCGContext { cg in
+                                    FreehandStrokeRenderer.draw(
+                                        points: points,
+                                        pressure: pressure,
+                                        width: CGFloat(stroke.width),
+                                        color: NSColor(hex: stroke.color) ?? .black,
+                                        into: cg
+                                    )
+                                }
+                            } else {
+                                var path = Path()
+                                path.move(to: points[0])
+                                for i in 1..<points.count {
+                                    path.addLine(to: points[i])
+                                }
 
-                            let strokeColor = Color(nsColor: NSColor(hex: stroke.color) ?? .black)
-                            context.stroke(
-                                path,
-                                with: .color(strokeColor),
-                                style: StrokeStyle(lineWidth: CGFloat(stroke.width), lineCap: .round, lineJoin: .round)
-                            )
+                                let strokeColor = Color(nsColor: NSColor(hex: stroke.color) ?? .black)
+                                context.stroke(
+                                    path,
+                                    with: .color(strokeColor),
+                                    style: StrokeStyle(lineWidth: CGFloat(stroke.width), lineCap: .round, lineJoin: .round)
+                                )
+                            }
                         }
                     }
                     .background(Color.clear)
@@ -1363,18 +1375,17 @@ struct NoteThumbnailView: View {
         return image
     }
 
-    // MARK: - Point Deserializer
     private func deserializePoints(_ string: String) -> [CGPoint] {
-        guard !string.isEmpty else { return [] }
-        let coordinatePairs = string.components(separatedBy: ";")
-        return coordinatePairs.compactMap { pair in
-            let components = pair.components(separatedBy: ",")
-            if components.count == 2,
-               let x = Double(components[0]),
-               let y = Double(components[1]) {
-                return CGPoint(x: x, y: y)
+        var points: [CGPoint] = []
+        let pairs = string.components(separatedBy: ";")
+        for pair in pairs {
+            let coords = pair.components(separatedBy: ",")
+            if coords.count == 2,
+               let x = Double(coords[0]),
+               let y = Double(coords[1]) {
+                points.append(CGPoint(x: x, y: y))
             }
-            return nil
         }
+        return points
     }
 }
