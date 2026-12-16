@@ -423,7 +423,6 @@ final class EditorImageTests: XCTestCase {
             CGPoint(x: mediaBox.origin.x + overlayPoint.x, y: mediaBox.origin.y + overlayPoint.y)
         }
         let exportStrokeProbe = exportDrawingPoint(strokeOverlayMid)
-        let exportShapeProbe = exportDrawingPoint(shapeOverlayMid)
         let expectedImageFrame = EditorImageMedia.placement(
             for: try EditorImageMedia.decode(png).size,
             in: mediaBox
@@ -434,11 +433,12 @@ final class EditorImageTests: XCTestCase {
         try checkPageRasterDrawings(
             in: try rasterizedPageImage(size: CGSize(width: 500, height: 400)),
             size: CGSize(width: 500, height: 400), surface: "page-raster",
-            greenProbe: exportStrokeProbe, magentaProbe: exportShapeProbe
+            greenProbe: exportStrokeProbe, magentaProbe: shapeStartPage
         )
         let canvasGreen = try pixel(in: canvas, at: strokeOverlayMid,
                                     width: overlay.bounds.width, height: overlay.bounds.height)
-        let canvasMagenta = try pixel(in: canvas, at: shapeOverlayMid,
+        let shapeOverlayStart = deserializeStrokePoints(shape.points).first ?? shapeOverlayMid
+        let canvasMagenta = try pixel(in: canvas, at: shapeOverlayStart,
                                         width: overlay.bounds.width, height: overlay.bounds.height)
         assertColor(canvasGreen, greenMinusRed: 0.45, surface: "canvas", label: "green")
         assertColor(canvasMagenta, magentaHue: true, surface: "canvas", label: "magenta")
@@ -458,7 +458,7 @@ final class EditorImageTests: XCTestCase {
         try checkPageRasterDrawings(
             in: try rasterizedPageImage(size: CGSize(width: 500, height: 400)),
             size: CGSize(width: 500, height: 400), surface: "export-raster",
-            greenProbe: exportStrokeProbe, magentaProbe: exportShapeProbe
+            greenProbe: exportStrokeProbe, magentaProbe: shapeStartPage
         )
         let otherPage = try XCTUnwrap(export.page(at: 0))
         let blank = otherPage.thumbnail(of: CGSize(width: 224, height: 296), for: .mediaBox)
