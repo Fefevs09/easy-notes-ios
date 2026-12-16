@@ -398,13 +398,34 @@ final class EditorImageTests: XCTestCase {
             assertColor(magenta, magentaHue: true, surface: surface, label: "magenta")
         }
 
-        func checkExportedDrawings(on page: PDFPage, surface: String,
+        func colorOnExportedThumbnail(_ overlayPoint: CGPoint, exportedPage: PDFPage,
+                                      overlayMediaBox: CGRect, image: NSImage,
+                                      size: CGSize) throws -> NSColor {
+            let transform = exportedPage.transform(for: .mediaBox)
+            let displayBounds = overlayMediaBox.applying(transform)
+            let native = CGPoint(
+                x: overlayMediaBox.minX + overlayPoint.x,
+                y: overlayMediaBox.minY + overlayPoint.y
+            )
+            let display = native.applying(transform)
+            let x = (display.x - displayBounds.minX) / displayBounds.width * size.width
+            let y = (display.y - displayBounds.minY) / displayBounds.height * size.height
+            return try pixel(in: image, at: CGPoint(x: x, y: y), width: size.width, height: size.height)
+        }
+
+        func checkExportedDrawings(on exportedPage: PDFPage, overlayMediaBox: CGRect, surface: String,
                                    greenOverlay: CGPoint, magentaOverlay: CGPoint) throws {
             let rasterSize = CGSize(width: 500, height: 400)
-            let image = page.thumbnail(of: rasterSize, for: .mediaBox)
+            let image = exportedPage.thumbnail(of: rasterSize, for: .mediaBox)
             let size = image.size
-            let green = try colorOnRenderedPage(greenOverlay, page: page, image: image, size: size)
-            let magenta = try colorOnRenderedPage(magentaOverlay, page: page, image: image, size: size)
+            let green = try colorOnExportedThumbnail(
+                greenOverlay, exportedPage: exportedPage, overlayMediaBox: overlayMediaBox,
+                image: image, size: size
+            )
+            let magenta = try colorOnExportedThumbnail(
+                magentaOverlay, exportedPage: exportedPage, overlayMediaBox: overlayMediaBox,
+                image: image, size: size
+            )
             assertColor(green, greenMinusRed: 0.45, surface: surface, label: "green")
             assertColor(magenta, magentaHue: true, surface: surface, label: "magenta")
         }
@@ -450,7 +471,7 @@ final class EditorImageTests: XCTestCase {
         XCTAssertNotNil(PageThumbnail.renderThumbnail(for: activePage, note: note, pageIndex: 1))
         XCTAssertGreaterThan(try Data(contentsOf: url).count, note.pdfData?.count ?? 0)
         try checkExportedDrawings(
-            on: exportedPage, surface: "export-raster",
+            on: exportedPage, overlayMediaBox: mediaBox, surface: "export-raster",
             greenOverlay: strokeOverlayMid, magentaOverlay: shapeMagentaOverlay
         )
         let otherPage = try XCTUnwrap(export.page(at: 0))
