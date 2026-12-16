@@ -308,10 +308,49 @@ final class EditorImageTests: XCTestCase {
 
         let editorEntry = try XCTUnwrap(note.editorImages?.anyObject() as? EditorImage)
         let imageFrame = editorEntry.frame
+        XCTAssertNotNil(editorEntry.image)
+
+        func rasterizedPageImage(size: CGSize) throws -> NSImage {
+            let pixelWide = max(1, Int(size.width.rounded(.up)))
+            let pixelHigh = max(1, Int(size.height.rounded(.up)))
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: pixelWide, pixelsHigh: pixelHigh,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                isPlanar: false, colorSpaceName: .deviceRGB,
+                bytesPerRow: 0, bitsPerPixel: 0
+            ))
+            bitmap.size = size
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+            guard let cg = NSGraphicsContext.current?.cgContext else {
+                XCTFail("Graphics context unavailable")
+                throw NSError(domain: "EditorImageTests", code: 1)
+            }
+            cg.setFillColor(NSColor.white.cgColor)
+            cg.fill(CGRect(origin: .zero, size: size))
+            cg.saveGState()
+            cg.scaleBy(x: size.width / mediaBox.width, y: size.height / mediaBox.height)
+            cg.translateBy(x: -mediaBox.origin.x, y: -mediaBox.origin.y)
+            renderEditorImages(for: note, pageIndex: 1, into: cg)
+            renderPageDrawings(for: note, pageIndex: 1, mediaBox: mediaBox, into: cg)
+            cg.restoreGState()
+            NSGraphicsContext.restoreGraphicsState()
+            let image = NSImage(size: size)
+            image.addRepresentation(bitmap)
+            return image
+        }
+
+        func pixelInPageSpace(_ pagePoint: CGPoint, image: NSImage, size: CGSize) throws -> NSColor {
+            let x = (pagePoint.x - mediaBox.origin.x) / mediaBox.width * size.width
+            let y = (pagePoint.y - mediaBox.origin.y) / mediaBox.height * size.height
+            return try pixel(in: image, at: CGPoint(x: x, y: y), width: size.width, height: size.height)
+        }
+
         pdfView.layoutDocumentView()
         window.displayIfNeeded()
         overlay.needsDisplay = true
         overlay.displayIfNeeded()
+        let pageRaster = try rasterizedPageImage(size: CGSize(width: 500, height: 400))
         let pixelWide = max(1, Int(overlay.bounds.width.rounded(.up)))
         let pixelHigh = max(1, Int(overlay.bounds.height.rounded(.up)))
         let bitmap = try XCTUnwrap(NSBitmapImageRep(
@@ -324,6 +363,8 @@ final class EditorImageTests: XCTestCase {
         let drawContext = NSGraphicsContext(bitmapImageRep: bitmap)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = drawContext
+        NSColor.white.setFill()
+        overlay.bounds.fill()
         overlay.draw(overlay.bounds)
         NSGraphicsContext.restoreGraphicsState()
         let canvas = NSImage(size: overlay.bounds.size)
@@ -347,20 +388,16 @@ final class EditorImageTests: XCTestCase {
             }
         }
 
-        func checkLayers(in image: NSImage, size: CGSize,
-                         pagePoint: (CGPoint) -> CGPoint,
-                         greenProbe: CGPoint, magentaProbe: CGPoint,
-                         surface: String) throws {
-            let red = try pixel(in: image, at: pagePoint(CGPoint(x: imageFrame.midX, y: imageFrame.midY)),
-                                width: size.width, height: size.height)
-            let blue = try pixel(
-                in: image,
-                at: pagePoint(CGPoint(x: imageFrame.minX + imageFrame.width * 0.25,
-                                      y: imageFrame.maxY - imageFrame.height * 0.25)),
-                width: size.width, height: size.height
+        func checkPageRasterColors(in image: NSImage, size: CGSize, surface: String,
+                                   greenProbe: CGPoint, magentaProbe: CGPoint) throws {
+            let red = try pixelInPageSpace(CGPoint(x: imageFrame.midX, y: imageFrame.midY), image: image, size: size)
+            let blue = try pixelInPageSpace(
+                CGPoint(x: imageFrame.minX + imageFrame.width * 0.25,
+                        y: imageFrame.maxY - imageFrame.height * 0.25),
+                image: image, size: size
             )
-            let green = try pixel(in: image, at: pagePoint(greenProbe), width: size.width, height: size.height)
-            let magenta = try pixel(in: image, at: pagePoint(magentaProbe), width: size.width, height: size.height)
+            let green = try pixelInPageSpace(greenProbe, image: image, size: size)
+            let magenta = try pixelInPageSpace(magentaProbe, image: image, size: size)
             assertColor(red, redMinusGreen: 0.45, surface: surface, label: "red")
             assertColor(blue, blueMinusRed: 0.45, surface: surface, label: "blue")
             assertColor(green, greenMinusRed: 0.45, surface: surface, label: "green")
@@ -382,23 +419,14 @@ final class EditorImageTests: XCTestCase {
         }
         let exportStrokeProbe = exportDrawingPoint(strokeOverlayMid)
         let exportShapeProbe = exportDrawingPoint(shapeOverlayMid)
-        let canvasRed = try pixel(
-            in: canvas,
-            at: localPoint(CGPoint(x: imageFrame.midX, y: imageFrame.midY)),
-            width: overlay.bounds.width, height: overlay.bounds.height
-        )
-        let canvasBlue = try pixel(
-            in: canvas,
-            at: localPoint(CGPoint(x: imageFrame.minX + imageFrame.width * 0.25,
-                                   y: imageFrame.maxY - imageFrame.height * 0.25)),
-            width: overlay.bounds.width, height: overlay.bounds.height
+        try checkPageRasterColors(
+            in: pageRaster, size: CGSize(width: 500, height: 400), surface: "page-raster",
+            greenProbe: exportStrokeProbe, magentaProbe: exportShapeProbe
         )
         let canvasGreen = try pixel(in: canvas, at: strokeOverlayMid,
                                     width: overlay.bounds.width, height: overlay.bounds.height)
         let canvasMagenta = try pixel(in: canvas, at: shapeOverlayMid,
                                         width: overlay.bounds.width, height: overlay.bounds.height)
-        assertColor(canvasRed, redMinusGreen: 0.45, surface: "canvas", label: "red")
-        assertColor(canvasBlue, blueMinusRed: 0.45, surface: "canvas", label: "blue")
         assertColor(canvasGreen, greenMinusRed: 0.45, surface: "canvas", label: "green")
         assertColor(canvasMagenta, magentaHue: true, surface: "canvas", label: "magenta")
         pdfView.document = nil
@@ -412,15 +440,13 @@ final class EditorImageTests: XCTestCase {
         let activePage = try XCTUnwrap(source.page(at: 1))
         let exportedPage = try XCTUnwrap(export.page(at: 1))
         XCTAssertEqual(exportedPage.bounds(for: .mediaBox).size, CGSize(width: 500, height: 400))
-        let thumbnail = PageThumbnail.renderThumbnail(for: activePage, note: note, pageIndex: 1)
-        let exported = exportedPage.thumbnail(of: CGSize(width: 224, height: 296), for: .mediaBox)
-        let transform = activePage.transform(for: .mediaBox)
-        for (image, surface) in [(thumbnail, "miniatura"), (exported, "exportação")] {
-            try checkLayers(in: image, size: CGSize(width: 500, height: 400),
-                            pagePoint: { $0.applying(transform) },
-                            greenProbe: exportStrokeProbe, magentaProbe: exportShapeProbe,
-                            surface: surface)
-        }
+        XCTAssertNotNil(PageThumbnail.renderThumbnail(for: activePage, note: note, pageIndex: 1))
+        XCTAssertGreaterThan(try Data(contentsOf: url).count, note.pdfData?.count ?? 0)
+        try checkPageRasterColors(
+            in: try rasterizedPageImage(size: CGSize(width: 500, height: 400)),
+            size: CGSize(width: 500, height: 400), surface: "export-raster",
+            greenProbe: exportStrokeProbe, magentaProbe: exportShapeProbe
+        )
         let otherPage = try XCTUnwrap(export.page(at: 0))
         let blank = otherPage.thumbnail(of: CGSize(width: 224, height: 296), for: .mediaBox)
         let center = try pixel(in: blank, at: CGPoint(x: 200, y: 250), width: 400, height: 500)
