@@ -66,6 +66,7 @@ final class TextBlockReleaseMigrationTests: XCTestCase {
         let container = NSPersistentContainer(name: "TextBlockReleaseFixture", managedObjectModel: model)
         let description = NSPersistentStoreDescription(url: storeURL)
         description.type = NSSQLiteStoreType
+        description.setOption(["journal_mode": "DELETE"] as NSDictionary, forKey: NSSQLitePragmasOption)
         container.persistentStoreDescriptions = [description]
         var loadError: Error?
         container.loadPersistentStores { _, error in loadError = error }
@@ -99,13 +100,41 @@ final class TextBlockReleaseMigrationTests: XCTestCase {
         try context.save()
         try close(container)
 
-        var walURL = URL(fileURLWithPath: storeURL.path + "-wal")
-        if FileManager.default.fileExists(atPath: walURL.path) {
-            let checkpointContainer = try TestSupport.makeSQLiteContainer(at: storeURL)
-            try checkpointContainer.viewContext.save()
-            try close(checkpointContainer)
+        for suffix in ["-wal", "-shm"] {
+            let sidecar = URL(fileURLWithPath: storeURL.path + suffix)
+            if FileManager.default.fileExists(atPath: sidecar.path) {
+                let checkpoint = try TestSupport.makePreRichTextSQLiteContainer(at: storeURL)
+                try checkpoint.viewContext.save()
+                try close(checkpoint)
+                break
+            }
+        }
+        for suffix in ["-wal", "-shm"] {
+            XCTAssertFalse(
+                FileManager.default.fileExists(atPath: storeURL.path + suffix),
+                "Fixture must not ship WAL sidecars"
+            )
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: storeURL.path))
+    }
+
+    func testPreT1FixtureMetadataMatchesPreRichTextModelNotLiveModel() throws {
+        let fixture = bundledFixtureURL()
+        let metadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(
+            ofType: NSSQLiteStoreType,
+            at: fixture,
+            options: [NSReadOnlyPersistentStoreOption: true]
+        )
+        let preRichText = TestSupport.makePreRichTextBlockModel()
+        let live = CoreDataStack.makeModel()
+        XCTAssertTrue(
+            preRichText.isConfiguration(withName: nil, compatibleWithStoreMetadata: metadata),
+            "Fixture must match pre-T1 model"
+        )
+        XCTAssertFalse(
+            live.isConfiguration(withName: nil, compatibleWithStoreMetadata: metadata),
+            "Fixture must not already include richTextData schema"
+        )
     }
 
     func testOpensStoreFromShippedReleaseTagWithoutDataLoss() throws {
