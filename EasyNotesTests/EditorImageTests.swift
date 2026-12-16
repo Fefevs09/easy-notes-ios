@@ -405,19 +405,37 @@ final class EditorImageTests: XCTestCase {
             assertColor(magenta, magentaHue: true, surface: surface, label: "magenta")
         }
 
-        func colorOnExportedThumbnail(_ overlayPoint: CGPoint, rotationPage: PDFPage,
-                                      overlayMediaBox: CGRect, image: NSImage,
-                                      size: CGSize) throws -> NSColor {
-            let transform = rotationPage.transform(for: .mediaBox)
-            let displayBounds = overlayMediaBox.applying(transform)
-            let native = CGPoint(
-                x: overlayMediaBox.minX + overlayPoint.x,
-                y: overlayMediaBox.minY + overlayPoint.y
-            )
-            let display = native.applying(transform)
-            let x = (display.x - displayBounds.minX) / displayBounds.width * size.width
-            let y = (display.y - displayBounds.minY) / displayBounds.height * size.height
-            return try pixel(in: image, at: CGPoint(x: x, y: y), width: size.width, height: size.height)
+        func overlayPagePoint(_ overlayPoint: CGPoint, in box: CGRect) -> CGPoint {
+            CGPoint(x: box.minX + overlayPoint.x, y: box.minY + overlayPoint.y)
+        }
+
+        func averageColor(on page: PDFPage, at pagePoint: CGPoint,
+                          sampleRadius: Int = 3, scale: CGFloat = 3) throws -> NSColor {
+            let media = page.bounds(for: .mediaBox)
+            let imageSize = CGSize(width: media.width * scale, height: media.height * scale)
+            let image = page.thumbnail(of: imageSize, for: .mediaBox)
+            let cgImage = try XCTUnwrap(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+            let rep = NSBitmapImageRep(cgImage: cgImage)
+            let normalizedX = (pagePoint.x - media.minX) / media.width
+            let normalizedY = (pagePoint.y - media.minY) / media.height
+            let pixelX = Int(normalizedX * CGFloat(rep.pixelsWide))
+            let pixelY = Int((1 - normalizedY) * CGFloat(rep.pixelsHigh))
+            var totalR: CGFloat = 0, totalG: CGFloat = 0, totalB: CGFloat = 0
+            var count = 0
+            for dx in -sampleRadius...sampleRadius {
+                for dy in -sampleRadius...sampleRadius {
+                    let x = pixelX + dx, y = pixelY + dy
+                    guard x >= 0, x < rep.pixelsWide, y >= 0, y < rep.pixelsHigh,
+                          let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                    totalR += color.redComponent
+                    totalG += color.greenComponent
+                    totalB += color.blueComponent
+                    count += 1
+                }
+            }
+            XCTAssertGreaterThan(count, 0, "export color sample")
+            let n = CGFloat(count)
+            return NSColor(red: totalR / n, green: totalG / n, blue: totalB / n, alpha: 1)
         }
 
         func magentaSamplesOnOutline(of shape: ShapeObject) -> [CGPoint] {
@@ -436,34 +454,28 @@ final class EditorImageTests: XCTestCase {
             return points
         }
 
-        func checkExportedDrawings(on exportedPage: PDFPage, rotationPage: PDFPage,
-                                   overlayMediaBox: CGRect, surface: String,
+        func checkExportedDrawings(on exportedPage: PDFPage, overlayMediaBox: CGRect, surface: String,
                                    greenOverlay: CGPoint, shape: ShapeObject) throws {
-            let rasterSize = CGSize(width: 500, height: 400)
-            let image = exportedPage.thumbnail(of: rasterSize, for: .mediaBox)
-            let size = image.size
-            let green = try colorOnExportedThumbnail(
-                greenOverlay, rotationPage: rotationPage, overlayMediaBox: overlayMediaBox,
-                image: image, size: size
+            let green = try averageColor(
+                on: exportedPage, at: overlayPagePoint(greenOverlay, in: overlayMediaBox)
             )
             assertColor(green, greenMinusRed: 0.45, surface: surface, label: "green")
             let shapeKind = ShapeKind(rawValue: shape.kind) ?? .rectangle
-            let shapePoints = deserializeStrokePoints(shape.points)
-            let outline = sampleShapePolyline(kind: shapeKind, points: shapePoints)
+            let outline = sampleShapePolyline(
+                kind: shapeKind, points: deserializeStrokePoints(shape.points)
+            )
             let rect = shapeRect(for: shape)
-            let interiorProbe = CGPoint(x: rect.midX, y: rect.midY)
-            let interior = try colorOnExportedThumbnail(
-                interiorProbe, rotationPage: rotationPage, overlayMediaBox: overlayMediaBox,
-                image: image, size: size
+            let interior = try averageColor(
+                on: exportedPage,
+                at: overlayPagePoint(CGPoint(x: rect.midX, y: rect.midY), in: overlayMediaBox)
             )
             let interiorRG = interior.redComponent - interior.greenComponent
             let interiorBG = interior.blueComponent - interior.greenComponent
             var magentaFound = false
             let exportProbes = stride(from: 0, to: outline.count, by: max(1, outline.count / 12)).map { outline[$0] }
             for probe in exportProbes + magentaSamplesOnOutline(of: shape) {
-                let color = try colorOnExportedThumbnail(
-                    probe, rotationPage: rotationPage, overlayMediaBox: overlayMediaBox,
-                    image: image, size: size
+                let color = try averageColor(
+                    on: exportedPage, at: overlayPagePoint(probe, in: overlayMediaBox)
                 )
                 let rg = color.redComponent - color.greenComponent
                 let bg = color.blueComponent - color.greenComponent
@@ -516,8 +528,8 @@ final class EditorImageTests: XCTestCase {
         XCTAssertNotNil(PageThumbnail.renderThumbnail(for: activePage, note: note, pageIndex: 1))
         XCTAssertGreaterThan(try Data(contentsOf: url).count, note.pdfData?.count ?? 0)
         try checkExportedDrawings(
-            on: exportedPage, rotationPage: page, overlayMediaBox: mediaBox,
-            surface: "export-raster", greenOverlay: strokeOverlayMid, shape: shape
+            on: exportedPage, overlayMediaBox: mediaBox, surface: "export-raster",
+            greenOverlay: strokeOverlayMid, shape: shape
         )
         let otherPage = try XCTUnwrap(export.page(at: 0))
         let blank = otherPage.thumbnail(of: CGSize(width: 224, height: 296), for: .mediaBox)
