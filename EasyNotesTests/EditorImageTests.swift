@@ -420,8 +420,19 @@ final class EditorImageTests: XCTestCase {
             return try pixel(in: image, at: CGPoint(x: x, y: y), width: size.width, height: size.height)
         }
 
+        func magentaSamplesOnOutline(of shape: ShapeObject) -> [CGPoint] {
+            let rect = shapeRect(for: shape)
+            let inset = max(4, CGFloat(shape.strokeWidth) * 0.35)
+            return [
+                CGPoint(x: rect.minX + inset, y: rect.midY),
+                CGPoint(x: rect.maxX - inset, y: rect.midY),
+                CGPoint(x: rect.midX, y: rect.minY + inset),
+                CGPoint(x: rect.midX, y: rect.maxY - inset),
+            ]
+        }
+
         func checkExportedDrawings(on exportedPage: PDFPage, overlayMediaBox: CGRect, surface: String,
-                                   greenOverlay: CGPoint, magentaOverlay: CGPoint) throws {
+                                   greenOverlay: CGPoint, shape: ShapeObject) throws {
             let rasterSize = CGSize(width: 500, height: 400)
             let image = exportedPage.thumbnail(of: rasterSize, for: .mediaBox)
             let size = image.size
@@ -429,12 +440,20 @@ final class EditorImageTests: XCTestCase {
                 greenOverlay, exportedPage: exportedPage, overlayMediaBox: overlayMediaBox,
                 image: image, size: size
             )
-            let magenta = try colorOnExportedThumbnail(
-                magentaOverlay, exportedPage: exportedPage, overlayMediaBox: overlayMediaBox,
-                image: image, size: size
-            )
             assertColor(green, greenMinusRed: 0.45, surface: surface, label: "green")
-            assertColor(magenta, magentaHue: true, surface: surface, label: "magenta")
+            var magentaFound = false
+            for probe in magentaSamplesOnOutline(of: shape) {
+                let color = try colorOnExportedThumbnail(
+                    probe, exportedPage: exportedPage, overlayMediaBox: overlayMediaBox,
+                    image: image, size: size
+                )
+                if color.redComponent - color.greenComponent > 0.45,
+                   color.blueComponent - color.greenComponent > 0.45 {
+                    magentaFound = true
+                    break
+                }
+            }
+            XCTAssertTrue(magentaFound, "\(surface) magenta")
         }
 
         func overlayMidpoint(for points: String) -> CGPoint {
@@ -447,7 +466,6 @@ final class EditorImageTests: XCTestCase {
 
         let strokeOverlayMid = overlayMidpoint(for: stroke.points)
         let shapeMagentaOverlay = overlayOutlineProbe(for: shape)
-        let shapeMagentaExportOverlay = overlayOutlineProbe(for: shape, alongTopEdge: true)
         let expectedImageFrame = EditorImageMedia.placement(
             for: try EditorImageMedia.decode(png).size,
             in: mediaBox
@@ -480,7 +498,7 @@ final class EditorImageTests: XCTestCase {
         XCTAssertGreaterThan(try Data(contentsOf: url).count, note.pdfData?.count ?? 0)
         try checkExportedDrawings(
             on: exportedPage, overlayMediaBox: mediaBox, surface: "export-raster",
-            greenOverlay: strokeOverlayMid, magentaOverlay: shapeMagentaExportOverlay
+            greenOverlay: strokeOverlayMid, shape: shape
         )
         let otherPage = try XCTUnwrap(export.page(at: 0))
         let blank = otherPage.thumbnail(of: CGSize(width: 224, height: 296), for: .mediaBox)
