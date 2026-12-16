@@ -308,8 +308,24 @@ final class EditorImageTests: XCTestCase {
 
         let editorEntry = try XCTUnwrap(note.editorImages?.anyObject() as? EditorImage)
         let imageFrame = editorEntry.frame
-        let bitmap = try XCTUnwrap(overlay.bitmapImageRepForCachingDisplay(in: overlay.bounds))
-        overlay.cacheDisplay(in: overlay.bounds, to: bitmap)
+        pdfView.layoutDocumentView()
+        window.displayIfNeeded()
+        overlay.needsDisplay = true
+        overlay.displayIfNeeded()
+        let pixelWide = max(1, Int(overlay.bounds.width.rounded(.up)))
+        let pixelHigh = max(1, Int(overlay.bounds.height.rounded(.up)))
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: pixelWide, pixelsHigh: pixelHigh,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+            isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        bitmap.size = overlay.bounds.size
+        let drawContext = NSGraphicsContext(bitmapImageRep: bitmap)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = drawContext
+        overlay.draw(overlay.bounds)
+        NSGraphicsContext.restoreGraphicsState()
         let canvas = NSImage(size: overlay.bounds.size)
         canvas.addRepresentation(bitmap)
 
