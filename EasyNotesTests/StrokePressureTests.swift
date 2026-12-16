@@ -17,6 +17,119 @@ final class StrokePressureTests: XCTestCase {
         XCTAssertFalse(AppSettingsStore(defaults: defaults).pressureSensitivityEnabled)
     }
 
+    func testLegacyStrokeRendersIdenticallyToPreRefactorPath() throws {
+        /// Baseline from `origin/main` at e09391e (`PDFAnnotationCanvasView.renderStrokes`).
+        func renderLegacyBaseline(points: String, width: CGFloat, color: NSColor, into context: CGContext) {
+            let decoded = deserializeStrokePoints(points)
+            guard !decoded.isEmpty else { return }
+            context.saveGState()
+            context.setLineWidth(width)
+            context.setLineCap(.round)
+            context.setLineJoin(.round)
+            context.setStrokeColor(color.cgColor)
+            context.beginPath()
+            context.move(to: decoded[0])
+            for point in decoded.dropFirst() {
+                context.addLine(to: point)
+            }
+            context.strokePath()
+            context.restoreGState()
+        }
+
+        func rasterize(width: Int, height: Int, draw: (CGContext) -> Void) throws -> [UInt8] {
+            let context = try XCTUnwrap(CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            context.setFillColor(NSColor.white.cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            draw(context)
+            let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+            return Array(UnsafeBufferPointer(start: bytes, count: width * height * 4))
+        }
+
+        let fixtures: [(String, CGFloat, NSColor)] = [
+            ("10.0,20.0;30.0,40.0;55.5,12.0", 3, .black),
+            ("10.0,20.0;30.0,40.0;55.5,12.0", 12, .red),
+            ("80,10;120,90;40,70", 6, NSColor(calibratedRed: 0.1, green: 0.4, blue: 0.9, alpha: 1)),
+        ]
+
+        for (points, width, color) in fixtures {
+            let baseline = try rasterize(width: 200, height: 120) { context in
+                renderLegacyBaseline(points: points, width: width, color: color, into: context)
+            }
+            let renderer = try rasterize(width: 200, height: 120) { context in
+                FreehandStrokeRenderer.draw(
+                    points: deserializeStrokePoints(points),
+                    pressure: nil,
+                    width: width,
+                    color: color,
+                    into: context
+                )
+            }
+            XCTAssertEqual(baseline, renderer, "Legacy stroke bitmap mismatch for width \(width)")
+        }
+    }
+
+    @MainActor
+    func testPlainMouseStrokeStoresCoordinatesOnlyWithPressureSettingOnOrOff() throws {
+        _ = NSApplication.shared
+        let suite = "StrokePressureTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettingsStore(defaults: defaults)
+        let (model, _) = TestSupport.makeInMemoryViewModel()
+        model.addNote(title: "Mouse")
+        let note = try XCTUnwrap(model.selectedNote)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+
+        func drawStroke(settingEnabled: Bool) throws -> String {
+            settings.pressureSensitivityEnabled = settingEnabled
+            let tools = CanvasViewModel(settings: settings)
+            tools.selectTool(.fountainPen)
+            let canvas = PageDrawingCanvas(pageIndex: 0, noteVM: model, canvasVM: tools)
+            window.contentView?.subviews.forEach { $0.removeFromSuperview() }
+            window.contentView?.addSubview(canvas)
+
+            func mouseEvent(_ type: NSEvent.EventType, x: CGFloat) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(
+                    with: type,
+                    location: CGPoint(x: x, y: 40),
+                    modifierFlags: [],
+                    timestamp: 0,
+                    windowNumber: window.windowNumber,
+                    context: nil,
+                    eventNumber: 0,
+                    clickCount: 1,
+                    pressure: 1
+                ))
+            }
+
+            canvas.mouseDown(with: try mouseEvent(.leftMouseDown, x: 30))
+            canvas.mouseDragged(with: try mouseEvent(.leftMouseDragged, x: 90))
+            canvas.mouseUp(with: try mouseEvent(.leftMouseUp, x: 90))
+            let stroke = try XCTUnwrap((note.strokes as? Set<Stroke>)?.sorted { $0.createdAt < $1.createdAt }.last)
+            return stroke.points
+        }
+
+        let expected = "30.0,40.0;90.0,40.0"
+        let offPoints = try drawStroke(settingEnabled: false)
+        let onPoints = try drawStroke(settingEnabled: true)
+        for stored in [offPoints, onPoints] {
+            XCTAssertFalse(stored.contains(";pressure-v1:"), "Mouse stroke must not persist pressure suffix: \(stored)")
+            XCTAssertEqual(stored, expected)
+            XCTAssertEqual(deserializeStrokePoints(stored).count, 2)
+        }
+    }
+
     func testMouseEventPressureIsIgnored() throws {
         let mouse = try XCTUnwrap(NSEvent.mouseEvent(
             with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
