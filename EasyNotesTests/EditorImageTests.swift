@@ -219,6 +219,15 @@ final class EditorImageTests: XCTestCase {
         try context.save()
         let document = try XCTUnwrap(model.getPDFDocument(for: note))
         let page = try XCTUnwrap(document.page(at: 1))
+        let mediaBox = page.bounds(for: .mediaBox)
+        // pdfData() builds pages with this media rect; map authored sample sites when PDFKit shifts origin.
+        let fixtureMediaOrigin = CGPoint(x: 40, y: 70)
+        func authoredPagePoint(x: CGFloat, y: CGFloat) -> CGPoint {
+            CGPoint(
+                x: mediaBox.origin.x + (x - fixtureMediaOrigin.x),
+                y: mediaBox.origin.y + (y - fixtureMediaOrigin.y)
+            )
+        }
 
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 720, height: 600),
                               styleMask: [.titled], backing: .buffered, defer: false)
@@ -263,8 +272,8 @@ final class EditorImageTests: XCTestCase {
 
         tools.strokeColor = Color(nsColor: .green)
         tools.strokeWidth = 24
-        let strokeStartPage = CGPoint(x: 180, y: 320)
-        try drag(from: strokeStartPage, to: CGPoint(x: 300, y: 320))
+        let strokeStartPage = authoredPagePoint(x: 180, y: 320)
+        try drag(from: strokeStartPage, to: authoredPagePoint(x: 300, y: 320))
         let stroke = try XCTUnwrap(note.strokesArray.first)
         XCTAssertEqual(stroke.pageIndex, 1)
         let expectedStrokeStart = localPoint(strokeStartPage)
@@ -305,7 +314,8 @@ final class EditorImageTests: XCTestCase {
         func checkLayers(in image: NSImage, size: CGSize, convert: (CGPoint) -> CGPoint,
                          surface: String) throws {
             func sample(_ x: CGFloat, _ y: CGFloat) throws -> NSColor {
-                try pixel(in: image, at: convert(CGPoint(x: x, y: y)), width: size.width, height: size.height)
+                let pagePoint = authoredPagePoint(x: x, y: y)
+                return try pixel(in: image, at: convert(pagePoint), width: size.width, height: size.height)
             }
             let red = try sample(280, 360)
             let blue = try sample(200, 280)
