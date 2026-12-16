@@ -23,9 +23,40 @@ func deserializeStrokePoints(_ str: String) -> [CGPoint] {
 func renderStrokes(for note: Note, pageIndex: Int, into context: CGContext) {
     let strokesSet = note.strokes as? Set<Stroke> ?? []
     let pageStrokes = strokesSet.filter { $0.pageIndex == Int16(pageIndex) }
+    guard !pageStrokes.isEmpty else { return }
+
+    context.saveGState()
     for stroke in pageStrokes {
-        FreehandStrokeRenderer.draw(stroke, into: context)
+        guard let pointsStr = stroke.points as String? else { continue }
+        let points = deserializeStrokePoints(pointsStr)
+        guard !points.isEmpty else { continue }
+
+        if let pressure = StrokePressure.samples(in: pointsStr, pointCount: points.count) {
+            FreehandStrokeRenderer.draw(
+                points: points,
+                pressure: pressure,
+                width: CGFloat(stroke.width),
+                color: NSColor(hex: stroke.color) ?? .black,
+                into: context
+            )
+            continue
+        }
+
+        context.setLineWidth(CGFloat(stroke.width))
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+
+        let color = NSColor(hex: stroke.color) ?? NSColor.black
+        context.setStrokeColor(color.cgColor)
+
+        context.beginPath()
+        context.move(to: points[0])
+        for i in 1..<points.count {
+            context.addLine(to: points[i])
+        }
+        context.strokePath()
     }
+    context.restoreGState()
 }
 
 /// Renders saved drawings into a context in native PDF page coordinates.
@@ -600,32 +631,88 @@ class PageDrawingCanvas: NSView {
 
         guard let note = noteVM?.selectedNote else { return }
 
-        guard let cg = NSGraphicsContext.current?.cgContext else { return }
-        renderGrid(for: note, in: bounds, into: cg)
-        if paperPage != nil, pdfView != nil {
-            cg.saveGState()
-            cg.concatenate(pageToOverlayTransform)
-            renderEditorImages(for: note, pageIndex: pageIndex, into: cg)
-            cg.restoreGState()
+        let strokesSet = note.strokes as? Set<Stroke> ?? []
+        let pageStrokes = strokesSet.filter { $0.pageIndex == Int16(pageIndex) }
+
+        // Bottom layers (grid, images, and persisted shapes) via the shared CGContext path.
+        if let cg = NSGraphicsContext.current?.cgContext {
+            renderGrid(for: note, in: bounds, into: cg)
+            if paperPage != nil, pdfView != nil {
+                cg.saveGState()
+                cg.concatenate(pageToOverlayTransform)
+                renderEditorImages(for: note, pageIndex: pageIndex, into: cg)
+                cg.restoreGState()
+            }
+            renderShapes(for: note, pageIndex: pageIndex, into: cg)
+
+            for stroke in pageStrokes {
+                guard let pointsStr = stroke.points as String? else { continue }
+                let points = deserializeStrokePoints(pointsStr)
+                guard !points.isEmpty,
+                      let pressure = StrokePressure.samples(in: pointsStr, pointCount: points.count) else { continue }
+                FreehandStrokeRenderer.draw(
+                    points: points,
+                    pressure: pressure,
+                    width: CGFloat(stroke.width),
+                    color: NSColor(hex: stroke.color) ?? .black,
+                    into: cg
+                )
+            }
         }
-        renderShapes(for: note, pageIndex: pageIndex, into: cg)
-        renderStrokes(for: note, pageIndex: pageIndex, into: cg)
+
+        let path = NSBezierPath()
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+
+        for stroke in pageStrokes {
+            guard let pointsStr = stroke.points as String? else { continue }
+            let points = deserializeStrokePoints(pointsStr)
+            guard !points.isEmpty,
+                  StrokePressure.samples(in: pointsStr, pointCount: points.count) == nil else { continue }
+
+            if let color = NSColor(hex: stroke.color) {
+                color.setStroke()
+            } else {
+                NSColor.black.setStroke()
+            }
+
+            path.removeAllPoints()
+            path.lineWidth = CGFloat(stroke.width)
+            path.move(to: points[0])
+            for i in 1..<points.count {
+                path.line(to: points[i])
+            }
+            path.stroke()
+        }
 
         if let canvasVM = canvasVM,
            canvasVM.isDrawingMode,
            let active = canvasVM.activeStroke,
            active.pageIndex == pageIndex {
-            FreehandStrokeRenderer.draw(
-                points: active.points,
-                pressure: activePressure?.samples,
-                width: canvasVM.strokeWidth,
-                color: NSColor(canvasVM.strokeColor),
-                into: cg
-            )
+            if let samples = activePressure?.samples,
+               let cg = NSGraphicsContext.current?.cgContext {
+                FreehandStrokeRenderer.draw(
+                    points: active.points,
+                    pressure: samples,
+                    width: canvasVM.strokeWidth,
+                    color: NSColor(canvasVM.strokeColor),
+                    into: cg
+                )
+            } else {
+                NSColor(canvasVM.strokeColor).setStroke()
+                path.removeAllPoints()
+                path.lineWidth = canvasVM.strokeWidth
+                path.move(to: active.points[0])
+                for i in 1..<active.points.count {
+                    path.line(to: active.points[i])
+                }
+                path.stroke()
+            }
         }
 
         let editingID = canvasVM?.editingTextBlockID
-        if let page = paperPage, let pdfView {
+        if let cg = NSGraphicsContext.current?.cgContext,
+           let page = paperPage, let pdfView {
             let origin = convert(pdfView.convert(.zero as CGPoint, from: page), from: pdfView)
             let x = convert(pdfView.convert(CGPoint(x: 1, y: 0), from: page), from: pdfView)
             let y = convert(pdfView.convert(CGPoint(x: 0, y: 1), from: page), from: pdfView)
@@ -635,11 +722,12 @@ class PageDrawingCanvas: NSView {
                                              tx: origin.x, ty: origin.y))
             renderTextBlocks(for: note, pageIndex: pageIndex, into: cg, excluding: editingID)
             cg.restoreGState()
-        } else {
+        } else if let cg = NSGraphicsContext.current?.cgContext {
             renderTextBlocks(for: note, pageIndex: pageIndex, into: cg, excluding: editingID)
         }
 
-        guard let canvasVM = canvasVM, canvasVM.isDrawingMode else { return }
+        guard let cg = NSGraphicsContext.current?.cgContext,
+              let canvasVM = canvasVM, canvasVM.isDrawingMode else { return }
 
         // Live preview of the shape currently being dragged out.
         if canvasVM.activeTool == .shape, activeShapePoints.count >= 2 {

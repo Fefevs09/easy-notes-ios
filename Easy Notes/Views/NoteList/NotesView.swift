@@ -1292,9 +1292,33 @@ struct NoteThumbnailView: View {
 
                         context.scaleBy(x: scaleX, y: scaleY)
 
-                        context.withCGContext { cg in
-                            for stroke in sortedStrokes {
-                                FreehandStrokeRenderer.draw(stroke, into: cg)
+                        for stroke in sortedStrokes {
+                            let points = deserializePoints(stroke.points)
+                            guard !points.isEmpty else { continue }
+
+                            if let pressure = StrokePressure.samples(in: stroke.points, pointCount: points.count) {
+                                context.withCGContext { cg in
+                                    FreehandStrokeRenderer.draw(
+                                        points: points,
+                                        pressure: pressure,
+                                        width: CGFloat(stroke.width),
+                                        color: NSColor(hex: stroke.color) ?? .black,
+                                        into: cg
+                                    )
+                                }
+                            } else {
+                                var path = Path()
+                                path.move(to: points[0])
+                                for i in 1..<points.count {
+                                    path.addLine(to: points[i])
+                                }
+
+                                let strokeColor = Color(nsColor: NSColor(hex: stroke.color) ?? .black)
+                                context.stroke(
+                                    path,
+                                    with: .color(strokeColor),
+                                    style: StrokeStyle(lineWidth: CGFloat(stroke.width), lineCap: .round, lineJoin: .round)
+                                )
                             }
                         }
                     }
@@ -1349,5 +1373,19 @@ struct NoteThumbnailView: View {
         let image = NSImage(cgImage: pixels, size: bounds.size)
         cache.setImage(image, forKey: key, noteID: note.id)
         return image
+    }
+
+    private func deserializePoints(_ string: String) -> [CGPoint] {
+        var points: [CGPoint] = []
+        let pairs = string.components(separatedBy: ";")
+        for pair in pairs {
+            let coords = pair.components(separatedBy: ",")
+            if coords.count == 2,
+               let x = Double(coords[0]),
+               let y = Double(coords[1]) {
+                points.append(CGPoint(x: x, y: y))
+            }
+        }
+        return points
     }
 }

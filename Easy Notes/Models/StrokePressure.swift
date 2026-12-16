@@ -11,21 +11,29 @@ struct TabletPressureSample {
     }
 
     init?(event: NSEvent) {
+        let isTabletEvent: Bool
         let pressure: CGFloat
         switch event.type {
         case .tabletPoint:
+            isTabletEvent = true
             pressure = CGFloat(event.pressure)
         case .leftMouseDown, .leftMouseDragged:
             guard event.subtype == .tabletPoint else { return nil }
+            isTabletEvent = true
             // Some tablet drivers expose pressure through the mouse event
             // rather than the tablet-specific Quartz field.
-            let tabletPressure = event.cgEvent?.getDoubleValueField(.tabletEventPointPressure) ?? 0
-            pressure = tabletPressure > 0 ? CGFloat(tabletPressure) : CGFloat(event.pressure)
+            let pointPressure = event.cgEvent?.getDoubleValueField(.tabletEventPointPressure) ?? 0
+            let mousePressure = event.cgEvent?.getDoubleValueField(.mouseEventPressure) ?? 0
+            if event.type == .leftMouseDragged, pointPressure == 0, mousePressure > 0 {
+                pressure = CGFloat(mousePressure)
+            } else {
+                pressure = CGFloat(pointPressure)
+            }
         default:
             return nil
         }
-        guard pressure > 0 else { return nil }
-        self.init(deviceID: event.deviceID, value: pressure)
+        guard isTabletEvent else { return nil }
+        self.init(deviceID: event.deviceID, value: min(max(pressure, 0), 1))
     }
 }
 
@@ -34,7 +42,7 @@ struct StrokePressureCapture {
     private(set) var samples: [CGFloat]?
 
     init(enabled: Bool, tool: ToolType, firstSample: TabletPressureSample?) {
-        if enabled, tool == .fountainPen, let firstSample, firstSample.value > 0 {
+        if enabled, tool == .fountainPen, let firstSample {
             deviceID = firstSample.deviceID
             samples = [firstSample.value]
         } else {

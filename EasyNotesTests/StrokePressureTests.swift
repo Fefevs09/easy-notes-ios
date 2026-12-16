@@ -53,27 +53,183 @@ final class StrokePressureTests: XCTestCase {
             return Array(UnsafeBufferPointer(start: bytes, count: width * height * 4))
         }
 
-        let fixtures: [(String, CGFloat, NSColor)] = [
-            ("10.0,20.0;30.0,40.0;55.5,12.0", 3, .black),
-            ("10.0,20.0;30.0,40.0;55.5,12.0", 12, .red),
-            ("80,10;120,90;40,70", 6, NSColor(calibratedRed: 0.1, green: 0.4, blue: 0.9, alpha: 1)),
+        let fixtures: [(String, CGFloat, NSColor, String)] = [
+            ("10.0,20.0;30.0,40.0;55.5,12.0", 3, .black, "#000000"),
+            ("10.0,20.0;30.0,40.0;55.5,12.0", 12, .red, "#FF0000"),
+            ("80,10;120,90;40,70", 6, NSColor(calibratedRed: 0.1, green: 0.4, blue: 0.9, alpha: 1), "#1A66E6"),
         ]
 
-        for (points, width, color) in fixtures {
-            let baseline = try rasterize(width: 200, height: 120) { context in
-                renderLegacyBaseline(points: points, width: width, color: color, into: context)
+        for (points, width, color, colorHex) in fixtures {
+            let (model, context) = TestSupport.makeInMemoryViewModel()
+            model.addNote(title: "Export")
+            let note = try XCTUnwrap(model.selectedNote)
+            let stroke = Stroke(context: context)
+            stroke.id = UUID()
+            stroke.points = points
+            stroke.width = Float(width)
+            stroke.color = colorHex
+            stroke.pageIndex = 0
+            stroke.createdAt = Date()
+            stroke.note = note
+            try context.save()
+            XCTAssertEqual((note.strokes as? Set<Stroke>)?.count, 1)
+            XCTAssertEqual(stroke.points, points)
+            XCTAssertEqual(Double(stroke.width), Double(width), accuracy: 0.01)
+            let resolvedColor = NSColor(hex: colorHex) ?? color
+
+            let baseline = try rasterize(width: 200, height: 120) { bitmap in
+                renderLegacyBaseline(points: points, width: width, color: resolvedColor, into: bitmap)
             }
-            let renderer = try rasterize(width: 200, height: 120) { context in
-                FreehandStrokeRenderer.draw(
-                    points: deserializeStrokePoints(points),
-                    pressure: nil,
-                    width: width,
-                    color: color,
-                    into: context
-                )
+            let exported = try rasterize(width: 200, height: 120) { bitmap in
+                renderStrokes(for: note, pageIndex: 0, into: bitmap)
             }
-            XCTAssertEqual(baseline, renderer, "Legacy stroke bitmap mismatch for width \(width)")
+            XCTAssertEqual(baseline, exported, "Legacy export bitmap mismatch for width \(width)")
         }
+    }
+
+    /// Baseline copied verbatim from `origin/main` (`PageDrawingCanvas.draw` legacy NSBezierPath loop).
+    @MainActor
+    private func drawMainLegacyOnScreenStrokes(_ strokes: [Stroke], path: NSBezierPath) {
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        for stroke in strokes {
+            let points = deserializeStrokePoints(stroke.points)
+            guard !points.isEmpty else { continue }
+
+            if let color = NSColor(hex: stroke.color) {
+                color.setStroke()
+            } else {
+                NSColor.black.setStroke()
+            }
+
+            path.removeAllPoints()
+            path.lineWidth = CGFloat(stroke.width)
+            path.move(to: points[0])
+            for i in 1..<points.count {
+                path.line(to: points[i])
+            }
+            path.stroke()
+        }
+    }
+
+    @MainActor
+    func testOnScreenLegacyStrokesMatchMainBezierDrawingFlippedAndUnflipped() throws {
+        _ = NSApplication.shared
+        let (model, context) = TestSupport.makeInMemoryViewModel()
+        model.addNote(title: "Tela")
+        let note = try XCTUnwrap(model.selectedNote)
+        note.gridStyle = GridStyle.none.rawValue
+        let canvasVM = CanvasViewModel()
+        canvasVM.isDrawingMode = true
+        canvasVM.clearSelection()
+
+        let fixtures: [(String, Float, String)] = [
+            ("10.0,20.0;90.0,40.0;120.0,30.0", 3, "#000000"),
+            ("20.0,80.0;100.0,80.0", 12, "#FF0000"),
+            ("40.0,10.0;80.0,10.0;60.0,70.0", 6, "#3366CC"),
+            ("55.5,12.0", 4, "#00AA00"),
+        ]
+
+        final class ParityCanvas: PageDrawingCanvas {
+            var flippedCoordinates = false
+            override var isFlipped: Bool { flippedCoordinates }
+        }
+
+        var strokes: [Stroke] = []
+        for (points, width, colorHex) in fixtures {
+            let stroke = Stroke(context: context)
+            stroke.id = UUID()
+            stroke.points = points
+            stroke.width = width
+            stroke.color = colorHex
+            stroke.pageIndex = 0
+            stroke.createdAt = Date()
+            stroke.note = note
+            strokes.append(stroke)
+        }
+        try context.save()
+
+        func rasterizeDraw(_ draw: () -> Void, flipped: Bool) throws -> [UInt8] {
+            let size = NSSize(width: 220, height: 180)
+            let rep = try XCTUnwrap(NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: Int(size.width),
+                pixelsHigh: Int(size.height),
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            ))
+            rep.size = size
+            let graphicsContext = NSGraphicsContext(bitmapImageRep: rep)
+            graphicsContext?.imageInterpolation = .none
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = graphicsContext
+            if flipped {
+                var transform = AffineTransform(translationByX: 0, byY: size.height)
+                transform.scale(x: 1, y: -1)
+                NSAffineTransform(transform: transform).concat()
+            }
+            NSColor.white.setFill()
+            NSBezierPath(rect: NSRect(origin: .zero, size: size)).fill()
+            draw()
+            NSGraphicsContext.restoreGraphicsState()
+            let bytes = try XCTUnwrap(rep.bitmapData)
+            return Array(UnsafeBufferPointer(start: bytes, count: Int(size.width * size.height * 4)))
+        }
+
+        for flipped in [false, true] {
+            let canvas = ParityCanvas(pageIndex: 0, noteVM: model, canvasVM: canvasVM)
+            canvas.flippedCoordinates = flipped
+            canvas.frame = NSRect(x: 0, y: 0, width: 220, height: 180)
+
+            let production = try rasterizeDraw({ canvas.draw(canvas.bounds) }, flipped: flipped)
+            let baseline = try rasterizeDraw({
+                let path = NSBezierPath()
+                drawMainLegacyOnScreenStrokes(strokes, path: path)
+            }, flipped: flipped)
+            XCTAssertEqual(production, baseline, "On-screen mismatch (flipped=\(flipped))")
+        }
+    }
+
+    @MainActor
+    func testTabletZeroPressureStartsCaptureAndPersistsSamples() throws {
+        _ = NSApplication.shared
+        let suite = "StrokePressureTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettingsStore(defaults: defaults)
+        settings.pressureSensitivityEnabled = true
+        let tools = CanvasViewModel(settings: settings)
+        let (model, _) = TestSupport.makeInMemoryViewModel()
+        model.addNote(title: "Pressão zero")
+        let canvas = PageDrawingCanvas(pageIndex: 0, noteVM: model, canvasVM: tools)
+
+        func tabletEvent(_ type: CGEventType, x: CGFloat, pressure: Double) throws -> NSEvent {
+            let event = try XCTUnwrap(CGEvent(
+                mouseEventSource: nil, mouseType: .leftMouseDown,
+                mouseCursorPosition: CGPoint(x: x, y: 30), mouseButton: .left
+            ))
+            event.type = type
+            event.setIntegerValueField(.mouseEventSubtype, value: 1)
+            event.setIntegerValueField(.tabletEventDeviceID, value: 7)
+            event.setDoubleValueField(.tabletEventPointPressure, value: pressure)
+            return try XCTUnwrap(NSEvent(cgEvent: event))
+        }
+
+        canvas.mouseDown(with: try tabletEvent(.leftMouseDown, x: 20, pressure: 0))
+        canvas.mouseDragged(with: try tabletEvent(.leftMouseDragged, x: 60, pressure: 0.5))
+        canvas.mouseDragged(with: try tabletEvent(.leftMouseDragged, x: 100, pressure: 0.8))
+        canvas.mouseUp(with: try tabletEvent(.leftMouseUp, x: 100, pressure: 0))
+
+        let stroke = try XCTUnwrap((model.selectedNote?.strokes as? Set<Stroke>)?.first)
+        let samples = try XCTUnwrap(StrokePressure.samples(in: stroke.points, pointCount: 3))
+        XCTAssertEqual(samples[0], 0, accuracy: 0.001)
+        XCTAssertEqual(samples[1], 0.5, accuracy: 0.001)
+        XCTAssertEqual(samples[2], 0.8, accuracy: 0.001)
     }
 
     @MainActor
@@ -176,7 +332,7 @@ final class StrokePressureTests: XCTestCase {
         let drag = try tabletEvent(.leftMouseDragged, x: 80, pressure: 0.75)
         let up = try tabletEvent(.leftMouseUp, x: 80, pressure: 0)
         let dragWithoutPressure = try tabletEvent(.leftMouseDragged, x: 80, pressure: 0)
-        XCTAssertNil(TabletPressureSample(event: dragWithoutPressure))
+        XCTAssertEqual(try XCTUnwrap(TabletPressureSample(event: dragWithoutPressure)?.value), 0, accuracy: 0.001)
         settings.pressureSensitivityEnabled = true
         canvas.mouseDown(with: down)
         settings.pressureSensitivityEnabled = false
