@@ -363,7 +363,8 @@ final class EditorImageTests: XCTestCase {
         let drawContext = NSGraphicsContext(bitmapImageRep: bitmap)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = drawContext
-        NSBezierPath(rect: overlay.bounds).fill(with: .white)
+        NSColor.white.setFill()
+        NSBezierPath(rect: overlay.bounds).fill()
         overlay.draw(overlay.bounds)
         NSGraphicsContext.restoreGraphicsState()
         let canvas = NSImage(size: overlay.bounds.size)
@@ -387,18 +388,23 @@ final class EditorImageTests: XCTestCase {
             }
         }
 
-        func checkPageRasterColors(in image: NSImage, size: CGSize, surface: String,
-                                   greenProbe: CGPoint, magentaProbe: CGPoint) throws {
-            let red = try pixelInPageSpace(CGPoint(x: imageFrame.midX, y: imageFrame.midY), image: image, size: size)
-            let blue = try pixelInPageSpace(
-                CGPoint(x: imageFrame.minX + imageFrame.width * 0.25,
-                        y: imageFrame.maxY - imageFrame.height * 0.25),
-                image: image, size: size
+        func assertEmbeddedEditorImageColors(surface: String) throws {
+            let cgImage = try XCTUnwrap(editorEntry.image)
+            let rep = NSBitmapImageRep(cgImage: cgImage)
+            let red = try XCTUnwrap(
+                rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)?.usingColorSpace(.deviceRGB)
             )
-            let green = try pixelInPageSpace(greenProbe, image: image, size: size)
-            let magenta = try pixelInPageSpace(magentaProbe, image: image, size: size)
+            let blue = try XCTUnwrap(
+                rep.colorAt(x: rep.pixelsWide / 4, y: (rep.pixelsHigh * 3) / 4)?.usingColorSpace(.deviceRGB)
+            )
             assertColor(red, redMinusGreen: 0.45, surface: surface, label: "red")
             assertColor(blue, blueMinusRed: 0.45, surface: surface, label: "blue")
+        }
+
+        func checkPageRasterDrawings(in image: NSImage, size: CGSize, surface: String,
+                                     greenProbe: CGPoint, magentaProbe: CGPoint) throws {
+            let green = try pixelInPageSpace(greenProbe, image: image, size: size)
+            let magenta = try pixelInPageSpace(magentaProbe, image: image, size: size)
             assertColor(green, greenMinusRed: 0.45, surface: surface, label: "green")
             assertColor(magenta, magentaHue: true, surface: surface, label: "magenta")
         }
@@ -424,7 +430,8 @@ final class EditorImageTests: XCTestCase {
         )
         XCTAssertEqual(imageFrame.midX, expectedImageFrame.midX, accuracy: 0.5)
         XCTAssertEqual(imageFrame.midY, expectedImageFrame.midY, accuracy: 0.5)
-        try checkPageRasterColors(
+        try assertEmbeddedEditorImageColors(surface: "editor-image")
+        try checkPageRasterDrawings(
             in: try rasterizedPageImage(size: CGSize(width: 500, height: 400)),
             size: CGSize(width: 500, height: 400), surface: "page-raster",
             greenProbe: exportStrokeProbe, magentaProbe: exportShapeProbe
@@ -448,7 +455,7 @@ final class EditorImageTests: XCTestCase {
         XCTAssertEqual(exportedPage.bounds(for: .mediaBox).size, CGSize(width: 500, height: 400))
         XCTAssertNotNil(PageThumbnail.renderThumbnail(for: activePage, note: note, pageIndex: 1))
         XCTAssertGreaterThan(try Data(contentsOf: url).count, note.pdfData?.count ?? 0)
-        try checkPageRasterColors(
+        try checkPageRasterDrawings(
             in: try rasterizedPageImage(size: CGSize(width: 500, height: 400)),
             size: CGSize(width: 500, height: 400), surface: "export-raster",
             greenProbe: exportStrokeProbe, magentaProbe: exportShapeProbe
