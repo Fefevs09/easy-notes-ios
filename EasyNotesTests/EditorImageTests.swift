@@ -308,14 +308,6 @@ final class EditorImageTests: XCTestCase {
 
         let editorEntry = try XCTUnwrap(note.editorImages?.anyObject() as? EditorImage)
         let imageFrame = editorEntry.frame
-        let strokeEndPage = authoredPagePoint(x: 300, y: 320)
-        let strokeMidPage = CGPoint(x: (strokeStartPage.x + strokeEndPage.x) / 2, y: strokeStartPage.y)
-        let shapeEndPage = authoredPagePoint(x: 240, y: 300)
-        let shapeMidPage = CGPoint(
-            x: (shapeStartPage.x + shapeEndPage.x) / 2,
-            y: (shapeStartPage.y + shapeEndPage.y) / 2
-        )
-
         let bitmap = try XCTUnwrap(overlay.bitmapImageRepForCachingDisplay(in: overlay.bounds))
         overlay.cacheDisplay(in: overlay.bounds, to: bitmap)
         let canvas = NSImage(size: overlay.bounds.size)
@@ -341,6 +333,7 @@ final class EditorImageTests: XCTestCase {
 
         func checkLayers(in image: NSImage, size: CGSize,
                          pagePoint: (CGPoint) -> CGPoint,
+                         greenProbe: CGPoint, magentaProbe: CGPoint,
                          surface: String) throws {
             let red = try pixel(in: image, at: pagePoint(CGPoint(x: imageFrame.midX, y: imageFrame.midY)),
                                 width: size.width, height: size.height)
@@ -350,8 +343,8 @@ final class EditorImageTests: XCTestCase {
                                       y: imageFrame.maxY - imageFrame.height * 0.25)),
                 width: size.width, height: size.height
             )
-            let green = try pixel(in: image, at: pagePoint(strokeMidPage), width: size.width, height: size.height)
-            let magenta = try pixel(in: image, at: pagePoint(shapeMidPage), width: size.width, height: size.height)
+            let green = try pixel(in: image, at: pagePoint(greenProbe), width: size.width, height: size.height)
+            let magenta = try pixel(in: image, at: pagePoint(magentaProbe), width: size.width, height: size.height)
             assertColor(red, redMinusGreen: 0.45, surface: surface, label: "red")
             assertColor(blue, blueMinusRed: 0.45, surface: surface, label: "blue")
             assertColor(green, greenMinusRed: 0.45, surface: surface, label: "green")
@@ -368,6 +361,11 @@ final class EditorImageTests: XCTestCase {
 
         let strokeOverlayMid = overlayMidpoint(for: stroke.points)
         let shapeOverlayMid = overlayMidpoint(for: shape.points)
+        func exportDrawingPoint(_ overlayPoint: CGPoint) -> CGPoint {
+            CGPoint(x: mediaBox.origin.x + overlayPoint.x, y: mediaBox.origin.y + overlayPoint.y)
+        }
+        let exportStrokeProbe = exportDrawingPoint(strokeOverlayMid)
+        let exportShapeProbe = exportDrawingPoint(shapeOverlayMid)
         let canvasRed = try pixel(
             in: canvas,
             at: localPoint(CGPoint(x: imageFrame.midX, y: imageFrame.midY)),
@@ -403,7 +401,9 @@ final class EditorImageTests: XCTestCase {
         let transform = activePage.transform(for: .mediaBox)
         for (image, surface) in [(thumbnail, "miniatura"), (exported, "exportação")] {
             try checkLayers(in: image, size: CGSize(width: 500, height: 400),
-                            pagePoint: { $0.applying(transform) }, surface: surface)
+                            pagePoint: { $0.applying(transform) },
+                            greenProbe: exportStrokeProbe, magentaProbe: exportShapeProbe,
+                            surface: surface)
         }
         let otherPage = try XCTUnwrap(export.page(at: 0))
         let blank = otherPage.thumbnail(of: CGSize(width: 224, height: 296), for: .mediaBox)
