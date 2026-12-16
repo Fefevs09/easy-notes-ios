@@ -3,6 +3,34 @@ import CoreData
 import XCTest
 
 final class StrokePressureTests: XCTestCase {
+    func testRewritingPointsPreservesMatchingSamples() {
+        let original = StrokePressure.storing([0.2, 0.8], in: "1.0,2.0;3.0,4.0")
+        let rewritten = StrokePressure.rewritingPoints(
+            "10.0,20.0;30.0,40.0",
+            preservingPressureFrom: original,
+            pointCount: 2
+        )
+        XCTAssertEqual(StrokePressure.samples(in: rewritten, pointCount: 2), [0.2, 0.8])
+        XCTAssertTrue(rewritten.hasSuffix(";pressure-v1:0.2|0.8"))
+    }
+
+    func testRewritingPointsSkipsWhenSampleCountMismatches() {
+        let original = StrokePressure.storing([0.5], in: "1.0,2.0;3.0,4.0")
+        let plain = "10.0,20.0;30.0,40.0"
+        XCTAssertEqual(
+            StrokePressure.rewritingPoints(plain, preservingPressureFrom: original, pointCount: 2),
+            plain
+        )
+    }
+
+    func testRewritingPointsLeavesLegacyCoordinatesUntouched() {
+        let legacy = "50.0,60.0;70.0,80.0"
+        XCTAssertEqual(
+            StrokePressure.rewritingPoints("10.0,20.0;30.0,40.0", preservingPressureFrom: legacy, pointCount: 2),
+            "10.0,20.0;30.0,40.0"
+        )
+    }
+
     func testPreferenceDefaultsOffPersistsAndResets() throws {
         let suite = "StrokePressureTests.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
