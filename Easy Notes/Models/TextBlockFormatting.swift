@@ -25,6 +25,16 @@ public enum TextBlockFormatting {
 
     // MARK: - Public API
 
+    /// Builds display attributes for a persisted `TextBlock` (T3 renderer entry point).
+    public static func attributedText(for block: TextBlock) -> NSAttributedString {
+        if let data = block.richTextData, !data.isEmpty, let decoded = decodeRTF(data) {
+            let defaultSize = CGFloat(max(8.0, block.fontSize))
+            let defaultColor = TextBlockLayout.resolvedTextColor(from: block.colorHex)
+            return sanitize(decoded, defaultSize: defaultSize, defaultColor: defaultColor)
+        }
+        return legacyAttributedString(text: block.text, fontSize: block.fontSize, colorHex: block.colorHex)
+    }
+
     public static func attributedText(
         text: String,
         fontSize: Float,

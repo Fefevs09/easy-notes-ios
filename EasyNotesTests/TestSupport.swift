@@ -3,6 +3,13 @@ import CoreData
 enum TestSupport {
     static let sharedModel = CoreDataStack.makeModel()
 
+    /// Live schema before T1 (`TextBlock` without `richTextData`).
+    static func makePreRichTextBlockModel() -> NSManagedObjectModel {
+        let model = CoreDataStack.makeEditorImageModel()
+        CoreDataStack.addTextBlockEntity(to: model, includeRichTextData: false)
+        return model
+    }
+
     static func makeInMemoryContext() -> NSManagedObjectContext {
         let container = NSPersistentContainer(name: "EasyNotesModelTests", managedObjectModel: sharedModel)
         let description = NSPersistentStoreDescription()

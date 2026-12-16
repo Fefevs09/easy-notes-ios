@@ -16,6 +16,7 @@ public class TextBlock: NSManagedObject {
     @NSManaged public var pageIndex: Int16
     @NSManaged public var createdAt: Date
     @NSManaged public var updatedAt: Date
+    @NSManaged public var richTextData: Data?
     @NSManaged public var note: Note?
 
     public var frame: CGRect {
@@ -141,20 +142,7 @@ public func renderTextBlocks(
         )
         guard !block.text.isEmpty, textRect.width > 2, textRect.height > 2 else { continue }
 
-        let fontSize = CGFloat(max(8.0, block.fontSize))
-        let font = NSFont.systemFont(ofSize: fontSize, weight: .regular)
-        let textColor = TextBlockLayout.resolvedTextColor(from: block.colorHex)
-
-        let paragraphStyle = NSMutableParagraphStyle()
-        paragraphStyle.lineBreakMode = .byWordWrapping
-        paragraphStyle.alignment = .left
-
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: textColor,
-            .paragraphStyle: paragraphStyle
-        ]
-        let attributedString = NSAttributedString(string: block.text, attributes: attributes)
+        let attributedString = TextBlockFormatting.attributedText(for: block)
         let framesetter = CTFramesetterCreateWithAttributedString(attributedString)
         let textPath = CGPath(rect: textRect, transform: nil)
         let ctFrame = CTFramesetterCreateFrame(
