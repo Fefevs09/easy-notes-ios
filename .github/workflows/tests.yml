@@ -15,6 +15,7 @@ concurrency:
 
 jobs:
   macos-tests:
+    timeout-minutes: 60
     runs-on: macos-26
     steps:
       - name: Checkout
