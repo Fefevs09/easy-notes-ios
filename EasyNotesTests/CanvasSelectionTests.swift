@@ -401,6 +401,121 @@ final class CanvasSelectionTests: XCTestCase {
         XCTAssertEqual(image.width / image.height, 2.0, accuracy: 0.01)
     }
 
+    func testMovePreservesPressureSamplesOnDragAndKeyboardNudge() throws {
+        let note = try makeNote()
+        let coordinates = "100.0,100.0;140.0,100.0"
+        let pressures: [CGFloat] = [0.3, 0.9]
+        let original = StrokePressure.storing(pressures, in: coordinates)
+        let stroke = addStroke(to: note, points: original)
+        try context.save()
+
+        let (canvas, window) = makeHostedCanvas()
+        canvasVM.selectTool(.select)
+        canvasVM.setSelection([.stroke(stroke.id)], pageIndex: 0)
+
+        try drag(on: canvas, in: window, from: CGPoint(x: 120, y: 100), to: CGPoint(x: 170, y: 130))
+        XCTAssertEqual(StrokePressure.samples(in: stroke.points, pointCount: 2), pressures)
+        let afterDrag = deserializeStrokePoints(stroke.points)
+        XCTAssertEqual(afterDrag[0].x, 150.0, accuracy: 0.2)
+        XCTAssertEqual(afterDrag[0].y, 130.0, accuracy: 0.2)
+
+        canvas.keyDown(with: try keyEvent(keyCode: 124, window: window))
+        XCTAssertEqual(StrokePressure.samples(in: stroke.points, pointCount: 2), pressures)
+        XCTAssertEqual(deserializeStrokePoints(stroke.points)[0].x, 151.0, accuracy: 0.2)
+    }
+
+    func testMoveLegacyStrokeKeepsPlainCoordinates() throws {
+        let note = try makeNote()
+        let legacy = "100.0,100.0;140.0,100.0"
+        let stroke = addStroke(to: note, points: legacy)
+        try context.save()
+
+        let (canvas, window) = makeHostedCanvas()
+        canvasVM.selectTool(.select)
+        canvasVM.setSelection([.stroke(stroke.id)], pageIndex: 0)
+        try drag(on: canvas, in: window, from: CGPoint(x: 120, y: 100), to: CGPoint(x: 170, y: 130))
+
+        XCTAssertFalse(stroke.points.contains("pressure-v1:"))
+        XCTAssertEqual(deserializeStrokePoints(stroke.points)[0].x, 150.0, accuracy: 0.2)
+        XCTAssertEqual(deserializeStrokePoints(stroke.points)[0].y, 130.0, accuracy: 0.2)
+    }
+
+    func testEscapeDuringMoveRestoresPressureStrokeString() throws {
+        let note = try makeNote()
+        let pressures: [CGFloat] = [0.25, 0.75]
+        let original = StrokePressure.storing(pressures, in: "80.0,80.0;120.0,80.0")
+        let stroke = addStroke(to: note, points: original)
+        try context.save()
+
+        let (canvas, window) = makeHostedCanvas()
+        canvasVM.selectTool(.select)
+        canvasVM.setSelection([.stroke(stroke.id)], pageIndex: 0)
+
+        canvas.mouseDown(with: try mouseEvent(type: .leftMouseDown, point: CGPoint(x: 100, y: 80), window: window))
+        canvas.mouseDragged(with: try mouseEvent(type: .leftMouseDragged, point: CGPoint(x: 160, y: 120), window: window))
+        canvas.keyDown(with: try keyEvent(keyCode: 53, window: window))
+
+        XCTAssertEqual(stroke.points, original)
+        XCTAssertTrue(canvasVM.selectedObjects.isEmpty)
+    }
+
+    func testPressureStrokeSurvivesSQLiteReopenAfterMove() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("notes.sqlite")
+
+        let container = try TestSupport.makeSQLiteContainer(at: storeURL)
+        let sqliteContext = container.viewContext
+        let sqliteVM = NoteViewModel(context: sqliteContext, coverCache: NoteCoverCache())
+        sqliteVM.addNote(title: "Pressão móvel")
+        let note = try XCTUnwrap(sqliteVM.selectedNote)
+        let pressures: [CGFloat] = [0.4, 0.95]
+        let original = StrokePressure.storing(pressures, in: "50.0,50.0;90.0,50.0")
+        let stroke = Stroke(context: sqliteContext)
+        stroke.id = UUID()
+        stroke.points = original
+        stroke.width = 6
+        stroke.color = "#000000"
+        stroke.createdAt = Date()
+        stroke.pageIndex = 0
+        stroke.note = note
+        try sqliteContext.save()
+
+        let localCanvasVM = CanvasViewModel()
+        let canvas = PageDrawingCanvas(pageIndex: 0, noteVM: sqliteVM, canvasVM: localCanvasVM)
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 612, height: 792),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = canvas
+        localCanvasVM.selectTool(.select)
+        localCanvasVM.setSelection([.stroke(stroke.id)], pageIndex: 0)
+        canvas.mouseDown(with: try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: CGPoint(x: 70, y: 50), modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+        )))
+        canvas.mouseDragged(with: try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDragged, location: CGPoint(x: 120, y: 80), modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+        )))
+        canvas.mouseUp(with: try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseUp, location: CGPoint(x: 120, y: 80), modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+        )))
+        try sqliteContext.save()
+        let persisted = stroke.points
+
+        sqliteContext.reset()
+        let reopened = try TestSupport.makeSQLiteContainer(at: storeURL)
+        let fetched = try XCTUnwrap(reopened.viewContext.fetch(NSFetchRequest<Stroke>(entityName: "Stroke")).first)
+        XCTAssertEqual(fetched.points, persisted)
+        XCTAssertEqual(StrokePressure.samples(in: fetched.points, pointCount: 2), pressures)
+    }
+
     func testKeyboardNudgeEscapeAndDeletePersistence() throws {
         let note = try makeNote()
         let stroke = addStroke(to: note, points: "100.0,100.0;140.0,100.0")
