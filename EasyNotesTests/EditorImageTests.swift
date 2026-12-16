@@ -358,7 +358,35 @@ final class EditorImageTests: XCTestCase {
             assertColor(magenta, magentaHue: true, surface: surface, label: "magenta")
         }
 
-        try checkLayers(in: canvas, size: overlay.bounds.size, pagePoint: localPoint, surface: "canvas")
+        func overlayMidpoint(for points: String) -> CGPoint {
+            let pts = deserializeStrokePoints(points)
+            guard let first = pts.first, let last = pts.last else {
+                return .zero
+            }
+            return CGPoint(x: (first.x + last.x) / 2, y: (first.y + last.y) / 2)
+        }
+
+        let strokeOverlayMid = overlayMidpoint(for: stroke.points)
+        let shapeOverlayMid = overlayMidpoint(for: shape.points)
+        let canvasRed = try pixel(
+            in: canvas,
+            at: localPoint(CGPoint(x: imageFrame.midX, y: imageFrame.midY)),
+            width: overlay.bounds.width, height: overlay.bounds.height
+        )
+        let canvasBlue = try pixel(
+            in: canvas,
+            at: localPoint(CGPoint(x: imageFrame.minX + imageFrame.width * 0.25,
+                                   y: imageFrame.maxY - imageFrame.height * 0.25)),
+            width: overlay.bounds.width, height: overlay.bounds.height
+        )
+        let canvasGreen = try pixel(in: canvas, at: strokeOverlayMid,
+                                    width: overlay.bounds.width, height: overlay.bounds.height)
+        let canvasMagenta = try pixel(in: canvas, at: shapeOverlayMid,
+                                        width: overlay.bounds.width, height: overlay.bounds.height)
+        assertColor(canvasRed, redMinusGreen: 0.45, surface: "canvas", label: "red")
+        assertColor(canvasBlue, blueMinusRed: 0.45, surface: "canvas", label: "blue")
+        assertColor(canvasGreen, greenMinusRed: 0.45, surface: "canvas", label: "green")
+        assertColor(canvasMagenta, magentaHue: true, surface: "canvas", label: "magenta")
         pdfView.document = nil
         window.contentView = nil
         XCTAssertNil(overlay.window)
