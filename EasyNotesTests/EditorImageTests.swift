@@ -419,10 +419,12 @@ final class EditorImageTests: XCTestCase {
 
         let strokeOverlayMid = overlayMidpoint(for: stroke.points)
         let shapeOverlayMid = overlayMidpoint(for: shape.points)
+        let shapeOverlayStart = deserializeStrokePoints(shape.points).first ?? shapeOverlayMid
         func exportDrawingPoint(_ overlayPoint: CGPoint) -> CGPoint {
             CGPoint(x: mediaBox.origin.x + overlayPoint.x, y: mediaBox.origin.y + overlayPoint.y)
         }
         let exportStrokeProbe = exportDrawingPoint(strokeOverlayMid)
+        let exportShapeProbe = exportDrawingPoint(shapeOverlayStart)
         let expectedImageFrame = EditorImageMedia.placement(
             for: try EditorImageMedia.decode(png).size,
             in: mediaBox
@@ -433,11 +435,10 @@ final class EditorImageTests: XCTestCase {
         try checkPageRasterDrawings(
             in: try rasterizedPageImage(size: CGSize(width: 500, height: 400)),
             size: CGSize(width: 500, height: 400), surface: "page-raster",
-            greenProbe: exportStrokeProbe, magentaProbe: shapeStartPage
+            greenProbe: exportStrokeProbe, magentaProbe: exportShapeProbe
         )
         let canvasGreen = try pixel(in: canvas, at: strokeOverlayMid,
                                     width: overlay.bounds.width, height: overlay.bounds.height)
-        let shapeOverlayStart = deserializeStrokePoints(shape.points).first ?? shapeOverlayMid
         let canvasMagenta = try pixel(in: canvas, at: shapeOverlayStart,
                                         width: overlay.bounds.width, height: overlay.bounds.height)
         assertColor(canvasGreen, greenMinusRed: 0.45, surface: "canvas", label: "green")
@@ -458,7 +459,7 @@ final class EditorImageTests: XCTestCase {
         try checkPageRasterDrawings(
             in: try rasterizedPageImage(size: CGSize(width: 500, height: 400)),
             size: CGSize(width: 500, height: 400), surface: "export-raster",
-            greenProbe: exportStrokeProbe, magentaProbe: shapeStartPage
+            greenProbe: exportStrokeProbe, magentaProbe: exportShapeProbe
         )
         let otherPage = try XCTUnwrap(export.page(at: 0))
         let blank = otherPage.thumbnail(of: CGSize(width: 224, height: 296), for: .mediaBox)
