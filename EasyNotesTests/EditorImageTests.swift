@@ -329,7 +329,8 @@ final class EditorImageTests: XCTestCase {
             cg.setFillColor(NSColor.white.cgColor)
             cg.fill(CGRect(origin: .zero, size: size))
             cg.saveGState()
-            cg.scaleBy(x: size.width / mediaBox.width, y: size.height / mediaBox.height)
+            cg.translateBy(x: 0, y: size.height)
+            cg.scaleBy(x: size.width / mediaBox.width, y: -size.height / mediaBox.height)
             cg.translateBy(x: -mediaBox.origin.x, y: -mediaBox.origin.y)
             renderEditorImages(for: note, pageIndex: 1, into: cg)
             renderPageDrawings(for: note, pageIndex: 1, mediaBox: mediaBox, into: cg)
@@ -350,7 +351,6 @@ final class EditorImageTests: XCTestCase {
         window.displayIfNeeded()
         overlay.needsDisplay = true
         overlay.displayIfNeeded()
-        let pageRaster = try rasterizedPageImage(size: CGSize(width: 500, height: 400))
         let pixelWide = max(1, Int(overlay.bounds.width.rounded(.up)))
         let pixelHigh = max(1, Int(overlay.bounds.height.rounded(.up)))
         let bitmap = try XCTUnwrap(NSBitmapImageRep(
@@ -363,8 +363,7 @@ final class EditorImageTests: XCTestCase {
         let drawContext = NSGraphicsContext(bitmapImageRep: bitmap)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = drawContext
-        NSColor.white.setFill()
-        overlay.bounds.fill()
+        NSBezierPath(rect: overlay.bounds).fill(with: .white)
         overlay.draw(overlay.bounds)
         NSGraphicsContext.restoreGraphicsState()
         let canvas = NSImage(size: overlay.bounds.size)
@@ -419,8 +418,15 @@ final class EditorImageTests: XCTestCase {
         }
         let exportStrokeProbe = exportDrawingPoint(strokeOverlayMid)
         let exportShapeProbe = exportDrawingPoint(shapeOverlayMid)
+        let expectedImageFrame = EditorImageMedia.placement(
+            for: try EditorImageMedia.decode(png).size,
+            in: mediaBox
+        )
+        XCTAssertEqual(imageFrame.midX, expectedImageFrame.midX, accuracy: 0.5)
+        XCTAssertEqual(imageFrame.midY, expectedImageFrame.midY, accuracy: 0.5)
         try checkPageRasterColors(
-            in: pageRaster, size: CGSize(width: 500, height: 400), surface: "page-raster",
+            in: try rasterizedPageImage(size: CGSize(width: 500, height: 400)),
+            size: CGSize(width: 500, height: 400), surface: "page-raster",
             greenProbe: exportStrokeProbe, magentaProbe: exportShapeProbe
         )
         let canvasGreen = try pixel(in: canvas, at: strokeOverlayMid,
