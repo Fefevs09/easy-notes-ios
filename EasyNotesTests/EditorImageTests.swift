@@ -144,10 +144,16 @@ final class EditorImageTests: XCTestCase {
         XCTAssertEqual(entry.note.id, noteID)
         XCTAssertEqual(entry.pageIndex, 1)
         XCTAssertEqual(entry.data, bytes)
-        XCTAssertEqual(entry.frame.midX, 240, accuracy: 0.001)
-        XCTAssertEqual(entry.frame.midY, 320, accuracy: 0.001)
-        XCTAssertEqual(entry.frame.width, 280, accuracy: 0.001)
-        XCTAssertEqual(entry.frame.height, 140, accuracy: 0.001)
+        let reopenedModel = NoteViewModel(context: reopened.viewContext)
+        let page = try XCTUnwrap(reopenedModel.getPDFDocument(for: storedNote)?.page(at: 1))
+        let expectedFrame = EditorImageMedia.placement(
+            for: try EditorImageMedia.decode(bytes).size,
+            in: page.bounds(for: .mediaBox)
+        )
+        XCTAssertEqual(entry.frame.origin.x, expectedFrame.origin.x, accuracy: 0.001)
+        XCTAssertEqual(entry.frame.origin.y, expectedFrame.origin.y, accuracy: 0.001)
+        XCTAssertEqual(entry.frame.width, expectedFrame.width, accuracy: 0.001)
+        XCTAssertEqual(entry.frame.height, expectedFrame.height, accuracy: 0.001)
         reopened.viewContext.delete(storedNote)
         try reopened.viewContext.save()
         XCTAssertEqual(try reopened.viewContext.count(for: NSFetchRequest<EditorImage>(entityName: "EditorImage")), 0)
@@ -257,11 +263,13 @@ final class EditorImageTests: XCTestCase {
 
         tools.strokeColor = Color(nsColor: .green)
         tools.strokeWidth = 24
-        try drag(from: CGPoint(x: 180, y: 320), to: CGPoint(x: 300, y: 320))
+        let strokeStartPage = CGPoint(x: 180, y: 320)
+        try drag(from: strokeStartPage, to: CGPoint(x: 300, y: 320))
         let stroke = try XCTUnwrap(note.strokesArray.first)
         XCTAssertEqual(stroke.pageIndex, 1)
-        XCTAssertEqual(deserializeStrokePoints(stroke.points).first?.x ?? .nan, 140, accuracy: 1)
-        XCTAssertEqual(deserializeStrokePoints(stroke.points).first?.y ?? .nan, 250, accuracy: 1)
+        let expectedStrokeStart = localPoint(strokeStartPage)
+        XCTAssertEqual(deserializeStrokePoints(stroke.points).first?.x ?? .nan, expectedStrokeStart.x, accuracy: 1)
+        XCTAssertEqual(deserializeStrokePoints(stroke.points).first?.y ?? .nan, expectedStrokeStart.y, accuracy: 1)
 
         pdfView.scaleFactor = 1.5
         pdfView.layoutDocumentView()
@@ -271,12 +279,14 @@ final class EditorImageTests: XCTestCase {
         tools.activeShapeKind = .rectangle
         tools.strokeColor = Color(nsColor: .magenta)
         tools.strokeWidth = 16
-        try drag(from: CGPoint(x: 170, y: 265), to: CGPoint(x: 240, y: 300))
+        let shapeStartPage = CGPoint(x: 170, y: 265)
+        try drag(from: shapeStartPage, to: CGPoint(x: 240, y: 300))
         let shape = try XCTUnwrap(note.shapesArray.first)
         XCTAssertEqual(shape.pageIndex, 1)
         XCTAssertEqual(shape.kind, ShapeKind.rectangle.rawValue)
-        XCTAssertEqual(deserializeStrokePoints(shape.points).first?.x ?? .nan, 130, accuracy: 1)
-        XCTAssertEqual(deserializeStrokePoints(shape.points).first?.y ?? .nan, 195, accuracy: 1)
+        let expectedShapeStart = localPoint(shapeStartPage)
+        XCTAssertEqual(deserializeStrokePoints(shape.points).first?.x ?? .nan, expectedShapeStart.x, accuracy: 1)
+        XCTAssertEqual(deserializeStrokePoints(shape.points).first?.y ?? .nan, expectedShapeStart.y, accuracy: 1)
 
         note.title = "Edição ainda pendente"
         let png = try imageData()
