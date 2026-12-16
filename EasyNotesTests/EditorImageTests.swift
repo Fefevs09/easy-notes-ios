@@ -364,12 +364,19 @@ final class EditorImageTests: XCTestCase {
             assertColor(blue, blueMinusRed: 0.45, surface: surface, label: "blue")
         }
 
-        func overlayOutlineProbe(for shape: ShapeObject) -> CGPoint {
+        func shapeRect(for shape: ShapeObject) -> CGRect {
             let pts = deserializeStrokePoints(shape.points)
             guard pts.count >= 2 else { return .zero }
-            let rect = CGRect(x: min(pts[0].x, pts[1].x), y: min(pts[0].y, pts[1].y),
-                              width: abs(pts[1].x - pts[0].x), height: abs(pts[1].y - pts[0].y))
+            return CGRect(x: min(pts[0].x, pts[1].x), y: min(pts[0].y, pts[1].y),
+                          width: abs(pts[1].x - pts[0].x), height: abs(pts[1].y - pts[0].y))
+        }
+
+        func overlayOutlineProbe(for shape: ShapeObject, alongTopEdge: Bool = false) -> CGPoint {
+            let rect = shapeRect(for: shape)
             let inset = max(4, CGFloat(shape.strokeWidth) * 0.35)
+            if alongTopEdge {
+                return CGPoint(x: rect.midX, y: rect.maxY - inset)
+            }
             return CGPoint(x: rect.minX + inset, y: rect.midY)
         }
 
@@ -440,6 +447,7 @@ final class EditorImageTests: XCTestCase {
 
         let strokeOverlayMid = overlayMidpoint(for: stroke.points)
         let shapeMagentaOverlay = overlayOutlineProbe(for: shape)
+        let shapeMagentaExportOverlay = overlayOutlineProbe(for: shape, alongTopEdge: true)
         let expectedImageFrame = EditorImageMedia.placement(
             for: try EditorImageMedia.decode(png).size,
             in: mediaBox
@@ -472,7 +480,7 @@ final class EditorImageTests: XCTestCase {
         XCTAssertGreaterThan(try Data(contentsOf: url).count, note.pdfData?.count ?? 0)
         try checkExportedDrawings(
             on: exportedPage, overlayMediaBox: mediaBox, surface: "export-raster",
-            greenOverlay: strokeOverlayMid, magentaOverlay: shapeMagentaOverlay
+            greenOverlay: strokeOverlayMid, magentaOverlay: shapeMagentaExportOverlay
         )
         let otherPage = try XCTUnwrap(export.page(at: 0))
         let blank = otherPage.thumbnail(of: CGSize(width: 224, height: 296), for: .mediaBox)
