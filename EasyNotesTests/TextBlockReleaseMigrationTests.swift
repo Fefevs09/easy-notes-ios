@@ -4,6 +4,7 @@ import XCTest
 
 final class TextBlockReleaseMigrationTests: XCTestCase {
     private let fixtureShortSHA = "e09391e"
+    private let shippedReleaseFixtureName = "Release-v1.0-build.1-preview.1.sqlite"
 
     private func temporaryDirectory() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -24,6 +25,27 @@ final class TextBlockReleaseMigrationTests: XCTestCase {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .appendingPathComponent("Fixtures/TextBlockRelease-\(fixtureShortSHA).sqlite")
+    }
+
+    private func shippedReleaseFixtureURL() -> URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/\(shippedReleaseFixtureName)")
+    }
+
+    private func copyFixtureToTemporaryStore(_ fixture: URL) throws -> URL {
+        let workingCopy = try temporaryDirectory().appendingPathComponent(fixture.lastPathComponent)
+        try FileManager.default.copyItem(at: fixture, to: workingCopy)
+        for suffix in ["-wal", "-shm"] {
+            let sidecar = URL(fileURLWithPath: fixture.path + suffix)
+            if FileManager.default.fileExists(atPath: sidecar.path) {
+                try FileManager.default.copyItem(
+                    at: sidecar,
+                    to: URL(fileURLWithPath: workingCopy.path + suffix)
+                )
+            }
+        }
+        return workingCopy
     }
 
   /// Creates the pre-T1 store committed under EasyNotesTests/Fixtures. Run manually with
@@ -86,18 +108,54 @@ final class TextBlockReleaseMigrationTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: storeURL.path))
     }
 
+    func testOpensStoreFromShippedReleaseTagWithoutDataLoss() throws {
+        let fixture = shippedReleaseFixtureURL()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.path), "Missing fixture at \(fixture.path)")
+
+        let workingCopy = try copyFixtureToTemporaryStore(fixture)
+        let container = try TestSupport.makeSQLiteContainer(at: workingCopy)
+
+        let notebook = try XCTUnwrap(container.viewContext.fetch(NSFetchRequest<Notebook>(entityName: "Notebook")).first)
+        XCTAssertEqual(notebook.id.uuidString, "B0A1C2D3-E4F5-6789-ABCD-EF1234567001")
+        XCTAssertEqual(notebook.name, "Caderno Release Preview")
+        XCTAssertEqual(notebook.colorHex, "#445566")
+
+        let noteFetch = NSFetchRequest<Note>(entityName: "Note")
+        noteFetch.predicate = NSPredicate(format: "id == %@", UUID(uuidString: "C1B2A3D4-E5F6-7890-BCDE-F12345670002")! as CVarArg)
+        let note = try XCTUnwrap(container.viewContext.fetch(noteFetch).first)
+        XCTAssertEqual(note.title, "Nota do release preview")
+        XCTAssertEqual(note.content, "Conteúdo preservado do tag")
+        XCTAssertEqual(note.gridStyle, "grid")
+        XCTAssertEqual(note.gridColorHex, "#AABBCC")
+        XCTAssertEqual(note.gridSpacing, 20, accuracy: 0.001)
+        XCTAssertEqual(note.emoji, "📝")
+        XCTAssertEqual(note.pageCount, 1)
+        XCTAssertNotNil(note.pdfData)
+        XCTAssertEqual(note.textBlocksArray.count, 0)
+
+        let stroke = try XCTUnwrap(note.strokesArray.first)
+        XCTAssertEqual(stroke.id.uuidString, "D2C3B4A5-F6E7-8901-CDEF-123456700003")
+        XCTAssertEqual(stroke.points, "10,10;50,60;90,30")
+        XCTAssertEqual(stroke.color, "#112233")
+        XCTAssertEqual(stroke.width, 4.5, accuracy: 0.001)
+        XCTAssertEqual(stroke.pageIndex, 0)
+
+        let shape = try XCTUnwrap(note.shapesArray.first)
+        XCTAssertEqual(shape.id.uuidString, "E3D4C5B6-A7F8-9012-DEF0-234567800004")
+        XCTAssertEqual(shape.kind, "rectangle")
+        XCTAssertEqual(shape.points, "100,100;200,180")
+        XCTAssertEqual(shape.strokeColor, "#334455")
+        XCTAssertEqual(shape.strokeWidth, 2, accuracy: 0.001)
+        XCTAssertEqual(shape.pageIndex, 0)
+
+        try close(container)
+    }
+
     func testOpensStoreFromCurrentReleaseTextBlockSchemaWithoutDataLoss() throws {
         let fixture = bundledFixtureURL()
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.path), "Missing fixture at \(fixture.path)")
 
-        let workingCopy = try temporaryDirectory().appendingPathComponent("ReleaseCopy.sqlite")
-        try FileManager.default.copyItem(at: fixture, to: workingCopy)
-        for suffix in ["-wal", "-shm"] {
-            let sidecar = URL(fileURLWithPath: fixture.path + suffix)
-            if FileManager.default.fileExists(atPath: sidecar.path) {
-                try FileManager.default.copyItem(at: sidecar, to: URL(fileURLWithPath: workingCopy.path + suffix))
-            }
-        }
+        let workingCopy = try copyFixtureToTemporaryStore(fixture)
 
         let container = try TestSupport.makeSQLiteContainer(at: workingCopy)
         let note = try XCTUnwrap(container.viewContext.fetch(NSFetchRequest<Note>(entityName: "Note")).first)
