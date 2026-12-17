@@ -91,4 +91,14 @@ enum StrokePressure {
               samples.allSatisfy({ $0.isFinite && (0...1).contains($0) }) else { return nil }
         return samples
     }
+
+    /// Reattaches pressure samples from a prior serialized string when point counts still match.
+    static func rewritingPoints(
+        _ newSerialized: String,
+        preservingPressureFrom old: String,
+        pointCount: Int
+    ) -> String {
+        guard let samples = samples(in: old, pointCount: pointCount) else { return newSerialized }
+        return storing(samples, in: newSerialized)
+    }
 }
