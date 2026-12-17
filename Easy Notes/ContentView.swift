@@ -3,6 +3,10 @@ import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+extension Notification.Name {
+    static let openQuickToolsMenu = Notification.Name("easyNotes.openQuickToolsMenu")
+}
+
 struct ContentView: View {
     @EnvironmentObject var viewModel: NoteViewModel
     @StateObject private var canvasVM = CanvasViewModel()
@@ -44,6 +48,10 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             canvasVM.commitActiveTextEdits()
             viewModel.flushTitleEdits()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openQuickToolsMenu)) { _ in
+            guard viewModel.selectedNote != nil else { return }
+            canvasVM.openQuickToolsMenu()
         }
         .alert("Falha ao renomear nota", isPresented: Binding(
             get: { viewModel.titleSaveError != nil },

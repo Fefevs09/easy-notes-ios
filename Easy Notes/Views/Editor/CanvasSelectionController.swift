@@ -368,6 +368,39 @@ final class CanvasSelectionController {
         return nil
     }
 
+    func isPointOnResizeHandle(
+        _ point: CGPoint,
+        note: Note?,
+        pageIndex: Int,
+        pageToOverlay: CGAffineTransform,
+        canvasVM: CanvasViewModel?
+    ) -> Bool {
+        guard let note,
+              let canvasVM,
+              canvasVM.isDrawingMode,
+              canvasVM.activeTool == .select,
+              isSelectionActive(on: pageIndex, canvasVM: canvasVM),
+              canvasVM.selectedObjects.count == 1,
+              let single = canvasVM.selectedObjects.first else {
+            return false
+        }
+
+        switch single {
+        case .shape(let shapeID):
+            guard let shape = findShape(id: shapeID, in: note, pageIndex: pageIndex) else {
+                return false
+            }
+            return shapeHandleIndex(at: point, for: shape) != nil
+        case .image(let imageID):
+            guard let image = findImage(id: imageID, in: note, pageIndex: pageIndex) else {
+                return false
+            }
+            return imageCornerHandle(at: point, frame: boundingBox(for: image, pageToOverlay: pageToOverlay)) != nil
+        case .stroke, .textBlock:
+            return false
+        }
+    }
+
     // MARK: - Pointer Interactions
 
     private func isSelectionActive(on pageIndex: Int, canvasVM: CanvasViewModel) -> Bool {

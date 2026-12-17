@@ -162,6 +162,7 @@ public class CanvasViewModel: ObservableObject {
     /// edits or restore focus after a style popover closes.
     public var onCommitActiveTextEdits: (() -> Void)?
     public var onRestoreTextEditorFocus: (() -> Void)?
+    public var onOpenQuickToolsMenu: (() -> Void)?
 
     public func commitActiveTextEdits() {
         onCommitActiveTextEdits?()
@@ -169,6 +170,10 @@ public class CanvasViewModel: ObservableObject {
 
     public func restoreTextEditorFocus() {
         onRestoreTextEditorFocus?()
+    }
+
+    public func openQuickToolsMenu() {
+        onOpenQuickToolsMenu?()
     }
 
     // Store configurations for each tool for premium persistence during toggle
@@ -196,7 +201,9 @@ public class CanvasViewModel: ObservableObject {
 
     private let settings: AppSettingsStore
 
+    var settingsStore: AppSettingsStore { settings }
     var pressureSensitivityEnabled: Bool { settings.pressureSensitivityEnabled }
+    public var radialMenuEnabled: Bool { settings.radialMenuEnabled }
 
     public init(settings: AppSettingsStore = .shared) {
         self.settings = settings

@@ -48,6 +48,15 @@ struct Easy_NotesApp: App {
         .defaultSize(width: 1180, height: 760)
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unifiedCompact)
+        .commands {
+            CommandMenu("Editor") {
+                Button("Ferramentas rápidas") {
+                    NotificationCenter.default.post(name: .openQuickToolsMenu, object: nil)
+                }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+                .disabled(viewModel.selectedNote == nil)
+            }
+        }
 
         Settings {
             AppSettingsView()
