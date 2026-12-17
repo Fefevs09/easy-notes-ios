@@ -377,10 +377,86 @@ class NSPDFAnnotationView: PDFView {
     /// actually fire and can restore the tool cursor.
     weak var canvasVM: CanvasViewModel?
     weak var overlayProvider: AnnotatedPDFOverlayProvider?
+    let radialMenuController = RadialMenuController()
     var currentZoom: CGFloat = 1.0
+
+    private var windowResignObserver: NSObjectProtocol?
+    private var scrollBoundsObserver: NSObjectProtocol?
+    private weak var observedClipView: NSClipView?
+
+    deinit {
+        if let windowResignObserver {
+            NotificationCenter.default.removeObserver(windowResignObserver)
+        }
+        if let scrollBoundsObserver {
+            NotificationCenter.default.removeObserver(scrollBoundsObserver)
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        radialMenuController.ensureOverlayMounted()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let windowResignObserver {
+            NotificationCenter.default.removeObserver(windowResignObserver)
+            self.windowResignObserver = nil
+        }
+        guard let window else {
+            radialMenuController.cancelGlobal(restoreFocus: false)
+            return
+        }
+        windowResignObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.radialMenuController.cancelGlobal(restoreFocus: false)
+            }
+        }
+        installScrollObserverIfNeeded()
+    }
+
+    func installScrollObserverIfNeeded() {
+        guard let clipView = findEnclosingDocumentClipView(in: self) else { return }
+        if observedClipView === clipView, scrollBoundsObserver != nil { return }
+        if let scrollBoundsObserver {
+            NotificationCenter.default.removeObserver(scrollBoundsObserver)
+            self.scrollBoundsObserver = nil
+        }
+        clipView.postsBoundsChangedNotifications = true
+        observedClipView = clipView
+        scrollBoundsObserver = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification,
+            object: clipView,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.radialMenuController.cancelGlobal(restoreFocus: false)
+            }
+        }
+    }
+
+    private func findEnclosingDocumentClipView(in view: NSView) -> NSClipView? {
+        if let scrollView = view as? NSScrollView {
+            return scrollView.contentView
+        }
+        for subview in view.subviews {
+            if let found = findEnclosingDocumentClipView(in: subview) {
+                return found
+            }
+        }
+        return nil
+    }
 
     private func rectCursor() -> NSCursor? {
         guard let canvasVM = canvasVM else { return nil }
+        if radialMenuController.isOpen {
+            return .arrow
+        }
         let hoveredPage = canvasVM.activeTool == .shape ? window.flatMap {
             page(for: convert($0.mouseLocationOutsideOfEventStream, from: nil), nearest: false)
         } : nil
@@ -388,6 +464,9 @@ class NSPDFAnnotationView: PDFView {
     }
 
     private func pointerCursor() -> NSCursor? {
+        if radialMenuController.isOpen {
+            return .arrow
+        }
         guard let canvasVM = canvasVM else { return nil }
         if let selectionCursor = overlayProvider?.selectionCursor(in: self) {
             return selectionCursor
@@ -399,10 +478,43 @@ class NSPDFAnnotationView: PDFView {
     }
 
     override func keyDown(with event: NSEvent) {
+        if radialMenuController.handleKeyDown(event) {
+            return
+        }
         if overlayProvider?.handleKeyDown(event, in: self) == true {
             return
         }
         super.keyDown(with: event)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if radialMenuController.isActive {
+            radialMenuController.cancelGlobal(restoreFocus: true)
+            return
+        }
+        super.cancelOperation(sender)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        if radialMenuController.isOpen {
+            radialMenuController.cancelGlobal(restoreFocus: true)
+            return
+        }
+        if radialMenuController.isActive {
+            radialMenuController.cancelGlobal(restoreFocus: false)
+        }
+        super.rightMouseDown(with: event)
+    }
+
+    override func otherMouseDown(with event: NSEvent) {
+        if radialMenuController.isOpen {
+            radialMenuController.cancelGlobal(restoreFocus: true)
+            return
+        }
+        if radialMenuController.isActive {
+            radialMenuController.cancelGlobal(restoreFocus: false)
+        }
+        super.otherMouseDown(with: event)
     }
 
     override func resetCursorRects() {
@@ -422,6 +534,7 @@ class NSPDFAnnotationView: PDFView {
 
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
+        radialMenuController.handleMouseMoved(with: event)
         // Reassert on every move: PDFView reliably receives mouse-moved events,
         // so this restores the tool cursor on the first movement after any
         // PDFKit relayout stomped it back to the default arrow.
@@ -443,12 +556,19 @@ class NSPDFAnnotationView: PDFView {
     }
 }
 
-class PageDrawingCanvas: NSView {
+class PageDrawingCanvas: NSView, RadialMenuCanvasDelegate {
     let pageIndex: Int
     weak var paperPage: PDFPage?
     weak var pdfView: PDFView?
     weak var noteVM: NoteViewModel?
     weak var canvasVM: CanvasViewModel?
+    weak var radialMenuController: RadialMenuController?
+
+    /// Deferred provisional actions held during radial menu `arming` so press-and-hold
+    /// never mutates Core Data or drops existing selection.
+    private var pendingEraseOrigin: CGPoint?
+    private var pendingTextBoxOrigin: CGPoint?
+    private var previousSelectionSnapshot: (objects: Set<CanvasObjectRef>, pageIndex: Int?)?
 
     /// Current PDFView zoom, pushed in by the overlay provider so the cursor
     /// footprint can match the on-screen stroke width. Rebuilds the cursor when
@@ -547,6 +667,10 @@ class PageDrawingCanvas: NSView {
     /// Sets the tool or selection cursor if we're in an active drawing/select mode.
     @discardableResult
     private func applyToolCursor(at point: CGPoint? = nil) -> Bool {
+        if radialMenuController?.isOpen == true {
+            NSCursor.arrow.set()
+            return true
+        }
         guard let canvasVM = canvasVM, canvasVM.isDrawingMode else { return false }
         let targetPoint = point ?? window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) }
         if let selectionCursor = targetPoint.flatMap({ selectionCursor(at: $0) }) {
@@ -770,8 +894,34 @@ class PageDrawingCanvas: NSView {
         }
 
         let point = self.convert(event.locationInWindow, from: nil)
+        let isOverResizeHandle = selectionController.isPointOnResizeHandle(
+            point,
+            note: noteVM?.selectedNote,
+            pageIndex: pageIndex,
+            pageToOverlay: pageToOverlayTransform,
+            canvasVM: canvasVM
+        )
+        let radialResult = radialMenuController?.handleCanvasMouseDown(
+            with: event,
+            from: self,
+            hasActiveTextEditor: activeTextEditor != nil,
+            isOverResizeHandle: isOverResizeHandle
+        )
+        if radialResult?.consumed == true {
+            return
+        }
+        let isArmingRadial = radialResult?.startedArming == true
+        pendingEraseOrigin = nil
+        pendingTextBoxOrigin = nil
+        previousSelectionSnapshot = nil
 
         if canvasVM.activeTool == .textBox {
+            if isArmingRadial && activeTextEditor == nil {
+                window?.makeFirstResponder(self)
+                pendingTextBoxOrigin = point
+                invalidateCursor()
+                return
+            }
             handleTextBoxMouseDown(at: point)
             invalidateCursor()
             return
@@ -783,12 +933,22 @@ class PageDrawingCanvas: NSView {
 
         switch canvasVM.activeTool {
         case .eraser:
-            eraseAt(point)
+            if isArmingRadial {
+                pendingEraseOrigin = point
+            } else {
+                eraseAt(point)
+            }
         case .shape:
             activeShapeStart = point
             activeShapePoints = [point, point]
             needsDisplay = true
         case .select:
+            if isArmingRadial {
+                previousSelectionSnapshot = (
+                    objects: canvasVM.selectedObjects,
+                    pageIndex: canvasVM.selectedPageIndexForSelection
+                )
+            }
             if let note = noteVM?.selectedNote {
                 let isPlainDoubleClick = event.clickCount == 2
                     && event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty
@@ -821,6 +981,12 @@ class PageDrawingCanvas: NSView {
             }
             needsDisplay = true
         default:
+            if isArmingRadial {
+                previousSelectionSnapshot = (
+                    objects: canvasVM.selectedObjects,
+                    pageIndex: canvasVM.selectedPageIndexForSelection
+                )
+            }
             if let note = noteVM?.selectedNote,
                selectionController.beginPenInteractionIfInsideSelection(
                 at: point,
@@ -848,6 +1014,9 @@ class PageDrawingCanvas: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if radialMenuController?.handleCanvasMouseDragged(with: event) == true {
+            return
+        }
         guard let canvasVM = canvasVM, canvasVM.isDrawingMode else {
             super.mouseDragged(with: event)
             return
@@ -857,6 +1026,10 @@ class PageDrawingCanvas: NSView {
 
         switch canvasVM.activeTool {
         case .eraser:
+            if pendingEraseOrigin != nil {
+                // Still within arming tolerance: hold off erasing until drag breaks tolerance.
+                return
+            }
             eraseAt(point)
         case .shape:
             if let start = activeShapeStart {
@@ -910,6 +1083,9 @@ class PageDrawingCanvas: NSView {
     }
 
     override func tabletPoint(with event: NSEvent) {
+        if radialMenuController?.handleCanvasTabletPoint(with: event) == true {
+            return
+        }
         guard let canvasVM = canvasVM,
               canvasVM.isDrawingMode,
               canvasVM.activeTool == .fountainPen,
@@ -940,6 +1116,9 @@ class PageDrawingCanvas: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if radialMenuController?.handleCanvasMouseUp(with: event) == true {
+            return
+        }
         guard let canvasVM = canvasVM, canvasVM.isDrawingMode else {
             super.mouseUp(with: event)
             return
@@ -988,7 +1167,32 @@ class PageDrawingCanvas: NSView {
         currentToolCursor(at: point).set()
     }
 
+    override func rightMouseDown(with event: NSEvent) {
+        if radialMenuController?.isOpen == true {
+            radialMenuController?.cancelGlobal(restoreFocus: true)
+            return
+        }
+        if radialMenuController?.isActive == true {
+            radialMenuController?.cancelGlobal(restoreFocus: false)
+        }
+        super.rightMouseDown(with: event)
+    }
+
+    override func otherMouseDown(with event: NSEvent) {
+        if radialMenuController?.isOpen == true {
+            radialMenuController?.cancelGlobal(restoreFocus: true)
+            return
+        }
+        if radialMenuController?.isActive == true {
+            radialMenuController?.cancelGlobal(restoreFocus: false)
+        }
+        super.otherMouseDown(with: event)
+    }
+
     override func keyDown(with event: NSEvent) {
+        if radialMenuController?.handleKeyDown(event) == true {
+            return
+        }
         if selectionController.handleKeyDown(
             event,
             note: noteVM?.selectedNote,
@@ -1003,6 +1207,58 @@ class PageDrawingCanvas: NSView {
             return
         }
         super.keyDown(with: event)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if radialMenuController?.isActive == true {
+            radialMenuController?.cancelGlobal(restoreFocus: true)
+            return
+        }
+        super.cancelOperation(sender)
+    }
+
+    // MARK: RadialMenuCanvasDelegate
+
+    func radialMenuCancelProvisionalAction() {
+        activePoints.removeAll()
+        activePressure = nil
+        lastTabletPointPosition = nil
+        canvasVM?.activeStroke = nil
+
+        activeShapeStart = nil
+        activeShapePoints.removeAll()
+
+        pendingEraseOrigin = nil
+        pendingTextBoxOrigin = nil
+
+        selectionController.cancelActiveDrag(note: noteVM?.selectedNote, pageIndex: pageIndex)
+        if let snapshot = previousSelectionSnapshot {
+            previousSelectionSnapshot = nil
+            if snapshot.objects.isEmpty {
+                canvasVM?.clearSelection()
+            } else {
+                canvasVM?.setSelection(snapshot.objects, pageIndex: snapshot.pageIndex)
+            }
+        }
+        needsDisplay = true
+    }
+
+    func radialMenuCommitPendingProvisionalAction() {
+        previousSelectionSnapshot = nil
+        if let eraseOrigin = pendingEraseOrigin {
+            pendingEraseOrigin = nil
+            eraseAt(eraseOrigin)
+        }
+        if let textOrigin = pendingTextBoxOrigin {
+            pendingTextBoxOrigin = nil
+            handleTextBoxMouseDown(at: textOrigin)
+        }
+    }
+
+    func radialMenuDiscardPendingProvisionalAction() {
+        pendingEraseOrigin = nil
+        pendingTextBoxOrigin = nil
+        previousSelectionSnapshot = nil
     }
 
     // MARK: Shape creation
@@ -1281,6 +1537,7 @@ class AnnotatedPDFOverlayProvider: NSObject, PDFPageOverlayViewProvider {
             existing.pdfView = pdfView
             existing.noteVM = noteVM
             existing.canvasVM = canvasVM
+            existing.radialMenuController = (pdfView as? NSPDFAnnotationView)?.radialMenuController
             existing.currentZoom = zoom
             existing.activeTextEditor?.updateOverlayGeometry(in: existing)
             return existing
@@ -1289,6 +1546,7 @@ class AnnotatedPDFOverlayProvider: NSObject, PDFPageOverlayViewProvider {
         let canvas = PageDrawingCanvas(pageIndex: pageIndex, noteVM: noteVM, canvasVM: canvasVM)
         canvas.paperPage = page
         canvas.pdfView = pdfView
+        canvas.radialMenuController = (pdfView as? NSPDFAnnotationView)?.radialMenuController
         canvas.currentZoom = zoom
         canvas.onBeginTextEditing = { [weak self] activeCanvas in
             self?.commitAllTextEditors(except: activeCanvas)
@@ -1422,6 +1680,7 @@ struct PDFAnnotationCanvasView: NSViewRepresentable {
     class Coordinator: NSObject {
         let provider: AnnotatedPDFOverlayProvider
         weak var canvasVM: CanvasViewModel?
+        weak var pdfView: NSPDFAnnotationView?
         private var cancellables: Set<AnyCancellable> = []
         var notificationObservers: [NSObjectProtocol] = []
 
@@ -1436,11 +1695,24 @@ struct PDFAnnotationCanvasView: NSViewRepresentable {
             canvasVM.onRestoreTextEditorFocus = { [weak self] in
                 self?.provider.restoreTextEditorFocus()
             }
+            canvasVM.onOpenQuickToolsMenu = { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.pdfView?.radialMenuController.openFromMenuCommand()
+                }
+            }
 
             canvasVM.$activeTool
                 .sink { [weak self] tool in
+                    let cancelMenu = {
+                        self?.pdfView?.radialMenuController.cancelGlobal(restoreFocus: false)
+                    }
+                    if Thread.isMainThread {
+                        MainActor.assumeIsolated { cancelMenu() }
+                    } else {
+                        DispatchQueue.main.async { MainActor.assumeIsolated { cancelMenu() } }
+                    }
                     guard tool != .textBox else { return }
-                    DispatchQueue.main.async {
+                    DispatchQueue.main.async { [weak self] in
                         self?.provider.commitAllTextEditors()
                     }
                 }
@@ -1449,9 +1721,17 @@ struct PDFAnnotationCanvasView: NSViewRepresentable {
             canvasVM.$isDrawingMode
                 .sink { [weak self] isDrawing in
                     guard !isDrawing else { return }
+                    self?.pdfView?.radialMenuController.cancelGlobal(restoreFocus: false)
                     DispatchQueue.main.async {
                         self?.provider.commitAllTextEditors()
                     }
+                }
+                .store(in: &cancellables)
+
+            canvasVM.settingsStore.$radialMenuEnabled
+                .sink { [weak self] enabled in
+                    guard !enabled else { return }
+                    self?.pdfView?.radialMenuController.cancelGlobal(restoreFocus: false)
                 }
                 .store(in: &cancellables)
 
@@ -1473,7 +1753,9 @@ struct PDFAnnotationCanvasView: NSViewRepresentable {
                 .store(in: &cancellables)
         }
 
+        @MainActor
         func teardown() {
+            pdfView?.radialMenuController.teardown()
             provider.commitAllTextEditors()
             for token in notificationObservers {
                 NotificationCenter.default.removeObserver(token)
@@ -1482,6 +1764,7 @@ struct PDFAnnotationCanvasView: NSViewRepresentable {
             cancellables.removeAll()
             canvasVM?.onCommitActiveTextEdits = nil
             canvasVM?.onRestoreTextEditorFocus = nil
+            canvasVM?.onOpenQuickToolsMenu = nil
         }
 
         deinit {
@@ -1496,6 +1779,7 @@ struct PDFAnnotationCanvasView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ nsView: NSPDFAnnotationView, coordinator: Coordinator) {
+        nsView.radialMenuController.teardown()
         coordinator.teardown()
     }
 
@@ -1514,9 +1798,16 @@ struct PDFAnnotationCanvasView: NSViewRepresentable {
 
         pdfView.pageOverlayViewProvider = context.coordinator.provider
         pdfView.overlayProvider = context.coordinator.provider
+        context.coordinator.pdfView = pdfView
+        pdfView.radialMenuController.attach(
+            to: pdfView,
+            canvasVM: canvasVM,
+            overlayProvider: context.coordinator.provider
+        )
 
         let pageObserver = NotificationCenter.default.addObserver(forName: .PDFViewPageChanged, object: pdfView, queue: .main) { [weak pdfView] _ in
             guard let pdfView, let page = pdfView.currentPage, let doc = pdfView.document else { return }
+            pdfView.radialMenuController.cancelGlobal(restoreFocus: false)
             let index = doc.index(for: page)
             if selectedPageIndex != index {
                 selectedPageIndex = index
@@ -1529,6 +1820,7 @@ struct PDFAnnotationCanvasView: NSViewRepresentable {
         // scaleFactor assignments in updateNSView.
         let scaleObserver = NotificationCenter.default.addObserver(forName: .PDFViewScaleChanged, object: pdfView, queue: .main) { [weak pdfView, weak provider = context.coordinator.provider] _ in
             guard let pdfView = pdfView else { return }
+            pdfView.radialMenuController.cancelGlobal(restoreFocus: false)
             if abs(pdfView.scaleFactor - zoomScale) > 0.001 {
                 zoomScale = pdfView.scaleFactor
             }
@@ -1545,13 +1837,21 @@ struct PDFAnnotationCanvasView: NSViewRepresentable {
         if let note = noteVM.selectedNote, note.id == noteId {
             let doc = noteVM.getPDFDocument(for: note)
             if nsView.document !== doc {
+                nsView.radialMenuController.cancelGlobal(restoreFocus: false)
                 context.coordinator.provider.clearCache(deferPublishedUpdates: true)
                 nsView.document = doc
             }
         }
 
+        context.coordinator.pdfView = nsView
         context.coordinator.provider.noteVM = noteVM
         context.coordinator.provider.canvasVM = canvasVM
+        nsView.radialMenuController.attach(
+            to: nsView,
+            canvasVM: canvasVM,
+            overlayProvider: context.coordinator.provider
+        )
+        nsView.installScrollObserverIfNeeded()
         context.coordinator.provider.redrawAll()
 
         // Own the tool cursor at the PDFView level — the reliable place for it in
@@ -1578,6 +1878,7 @@ struct PDFAnnotationCanvasView: NSViewRepresentable {
            selectedPageIndex >= 0 && selectedPageIndex < doc.pageCount,
            let page = doc.page(at: selectedPageIndex),
            nsView.currentPage != page {
+            nsView.radialMenuController.cancelGlobal(restoreFocus: false)
             nsView.go(to: page)
         }
 

@@ -248,6 +248,13 @@ struct EditorToolbarView: View {
 
     private var optionsMenu: some View {
         Menu {
+            Button("Ferramentas rápidas") {
+                canvasVM.openQuickToolsMenu()
+            }
+            .disabled(viewModel.selectedNote == nil)
+
+            Divider()
+
             Button("Exportar como PDF", action: exportPDF)
                 .disabled(viewModel.selectedNote == nil)
         } label: {

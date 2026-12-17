@@ -232,6 +232,56 @@ enum PixelTheme {
             dark: srgb(0.098, 0.094, 0.114)
         )
     }
+
+    static var nsPaper: NSColor {
+        dynamicNSColor(
+            light: srgb(1.0, 1.0, 1.0),
+            dark: srgb(0.145, 0.141, 0.161)
+        )
+    }
+
+    static var nsBorderStrong: NSColor {
+        dynamicNSColor(
+            light: srgb(0.835, 0.820, 0.776),
+            dark: srgb(0.325, 0.318, 0.365)
+        )
+    }
+
+    static var nsInk: NSColor {
+        dynamicNSColor(
+            light: srgb(0.137, 0.133, 0.165),
+            dark: srgb(0.945, 0.941, 0.961)
+        )
+    }
+
+    static var nsInkSecondary: NSColor {
+        dynamicNSColor(
+            light: srgb(0.353, 0.345, 0.388),
+            dark: srgb(0.757, 0.749, 0.796)
+        )
+    }
+
+    static var nsMuted: NSColor {
+        dynamicNSColor(
+            light: srgb(0.549, 0.537, 0.580),
+            dark: srgb(0.580, 0.573, 0.624)
+        )
+    }
+
+    static var nsAccentSoft: NSColor {
+        let preset = ThemeAppearanceState.shared.themePreset
+        return dynamicNSColor(light: preset.lightAccentSoftNSColor, dark: preset.darkAccentSoftNSColor)
+    }
+
+    static var nsAccentDeep: NSColor {
+        let preset = ThemeAppearanceState.shared.themePreset
+        return dynamicNSColor(light: preset.lightAccentDeepNSColor, dark: preset.darkAccentDeepNSColor)
+    }
+
+    static var nsAccentBorder: NSColor {
+        let preset = ThemeAppearanceState.shared.themePreset
+        return dynamicNSColor(light: preset.lightAccentBorderNSColor, dark: preset.darkAccentBorderNSColor)
+    }
 }
 
 // MARK: - Reusable Brand Mark
