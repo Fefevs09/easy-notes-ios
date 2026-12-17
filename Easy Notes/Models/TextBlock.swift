@@ -16,6 +16,7 @@ public class TextBlock: NSManagedObject {
     @NSManaged public var pageIndex: Int16
     @NSManaged public var createdAt: Date
     @NSManaged public var updatedAt: Date
+    @NSManaged public var richTextData: Data?
     @NSManaged public var note: Note?
 
     public var frame: CGRect {

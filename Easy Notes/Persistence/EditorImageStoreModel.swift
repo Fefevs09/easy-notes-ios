@@ -91,6 +91,17 @@ extension CoreDataStack {
         return model
     }
 
+    /// Frozen migration source for EditorImage + TextBlock without `richTextData`
+    /// (schema shipped on main before T1). `includeRichTextData` must stay false.
+    private static func makeTextBlockSource() -> NSManagedObjectModel {
+        let model = makeEditorImageModel()
+        addTextBlockEntity(to: model, includeRichTextData: false)
+        for entity in model.entities {
+            entity.managedObjectClassName = NSStringFromClass(NSManagedObject.self)
+        }
+        return model
+    }
+
     private static func migrateBaseStoreIfNeeded(at url: URL, to destination: NSManagedObjectModel) throws {
         let files = FileManager.default
         guard files.fileExists(atPath: url.path) else { return }
@@ -105,6 +116,7 @@ extension CoreDataStack {
         let beforeNotebookColor: Set = ["colorHex"]
         let beforeNotebookHierarchy = beforeNotebookColor.union(["colorIndex", "parent", "children"])
         let supportedSources = [
+            makeTextBlockSource(),
             makeEditorImageSource(),
             makeHistoricalSource(),
             makeHistoricalSource(missingNotebookFields: beforeNotebookColor),
