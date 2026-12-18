@@ -225,7 +225,7 @@ final class WelcomeStateTests: XCTestCase {
                 hasOpenNote: false,
                 isInTrash: false
             )
-            XCTAssertTrue(NewNoteDraft(title: "Fora de vista").create(in: model))
+            XCTAssertTrue(try NewNoteDraft(title: "Fora de vista").create(in: model))
             session.completeNewNoteCreation(succeeded: true, in: welcome, hasOpenNote: model.selectedNote != nil)
             XCTAssertEqual(welcome.tutorialStep, .newNote)
             model.selectedNote = nil
@@ -242,7 +242,7 @@ final class WelcomeStateTests: XCTestCase {
                 isInTrash: false,
                 clickEvent: TutorialClickEvent(windowNumber: 1, location: CGPoint(x: 400, y: 500), timestamp: 10)
             )
-            XCTAssertTrue(NewNoteDraft(title: "Pausada").create(in: model))
+            XCTAssertTrue(try NewNoteDraft(title: "Pausada").create(in: model))
             session.completeNewNoteCreation(succeeded: true, in: welcome, hasOpenNote: model.selectedNote != nil)
             XCTAssertEqual(welcome.tutorialStep, .newNote)
             model.selectedNote = nil
@@ -283,7 +283,7 @@ final class WelcomeStateTests: XCTestCase {
                 hasOpenNote: false,
                 isInTrash: false
             )
-            XCTAssertTrue(NewNoteDraft(title: "Criada no tutorial").create(in: model))
+            XCTAssertTrue(try NewNoteDraft(title: "Criada no tutorial").create(in: model))
             session.completeNewNoteCreation(succeeded: true, in: welcome, hasOpenNote: model.selectedNote != nil)
             XCTAssertEqual(welcome.tutorialStep, .editorTools)
         }
