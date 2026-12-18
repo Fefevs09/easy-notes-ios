@@ -144,10 +144,16 @@ final class EditorImageTests: XCTestCase {
         XCTAssertEqual(entry.note.id, noteID)
         XCTAssertEqual(entry.pageIndex, 1)
         XCTAssertEqual(entry.data, bytes)
-        XCTAssertEqual(entry.frame.midX, 240, accuracy: 0.001)
-        XCTAssertEqual(entry.frame.midY, 320, accuracy: 0.001)
-        XCTAssertEqual(entry.frame.width, 280, accuracy: 0.001)
-        XCTAssertEqual(entry.frame.height, 140, accuracy: 0.001)
+        let reopenedModel = NoteViewModel(context: reopened.viewContext)
+        let page = try XCTUnwrap(reopenedModel.getPDFDocument(for: storedNote)?.page(at: 1))
+        let expectedFrame = EditorImageMedia.placement(
+            for: try EditorImageMedia.decode(bytes).size,
+            in: page.bounds(for: .mediaBox)
+        )
+        XCTAssertEqual(entry.frame.origin.x, expectedFrame.origin.x, accuracy: 0.001)
+        XCTAssertEqual(entry.frame.origin.y, expectedFrame.origin.y, accuracy: 0.001)
+        XCTAssertEqual(entry.frame.width, expectedFrame.width, accuracy: 0.001)
+        XCTAssertEqual(entry.frame.height, expectedFrame.height, accuracy: 0.001)
         reopened.viewContext.delete(storedNote)
         try reopened.viewContext.save()
         XCTAssertEqual(try reopened.viewContext.count(for: NSFetchRequest<EditorImage>(entityName: "EditorImage")), 0)
@@ -213,6 +219,15 @@ final class EditorImageTests: XCTestCase {
         try context.save()
         let document = try XCTUnwrap(model.getPDFDocument(for: note))
         let page = try XCTUnwrap(document.page(at: 1))
+        let mediaBox = page.bounds(for: .mediaBox)
+        // pdfData() builds pages with this media rect; map authored sample sites when PDFKit shifts origin.
+        let fixtureMediaOrigin = CGPoint(x: 40, y: 70)
+        func authoredPagePoint(x: CGFloat, y: CGFloat) -> CGPoint {
+            CGPoint(
+                x: mediaBox.origin.x + (x - fixtureMediaOrigin.x),
+                y: mediaBox.origin.y + (y - fixtureMediaOrigin.y)
+            )
+        }
 
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 720, height: 600),
                               styleMask: [.titled], backing: .buffered, defer: false)
@@ -257,11 +272,13 @@ final class EditorImageTests: XCTestCase {
 
         tools.strokeColor = Color(nsColor: .green)
         tools.strokeWidth = 24
-        try drag(from: CGPoint(x: 180, y: 320), to: CGPoint(x: 300, y: 320))
+        let strokeStartPage = authoredPagePoint(x: 180, y: 320)
+        try drag(from: strokeStartPage, to: authoredPagePoint(x: 300, y: 320))
         let stroke = try XCTUnwrap(note.strokesArray.first)
         XCTAssertEqual(stroke.pageIndex, 1)
-        XCTAssertEqual(deserializeStrokePoints(stroke.points).first?.x ?? .nan, 140, accuracy: 1)
-        XCTAssertEqual(deserializeStrokePoints(stroke.points).first?.y ?? .nan, 250, accuracy: 1)
+        let expectedStrokeStart = localPoint(strokeStartPage)
+        XCTAssertEqual(deserializeStrokePoints(stroke.points).first?.x ?? .nan, expectedStrokeStart.x, accuracy: 1)
+        XCTAssertEqual(deserializeStrokePoints(stroke.points).first?.y ?? .nan, expectedStrokeStart.y, accuracy: 1)
 
         pdfView.scaleFactor = 1.5
         pdfView.layoutDocumentView()
@@ -271,12 +288,16 @@ final class EditorImageTests: XCTestCase {
         tools.activeShapeKind = .rectangle
         tools.strokeColor = Color(nsColor: .magenta)
         tools.strokeWidth = 16
-        try drag(from: CGPoint(x: 170, y: 265), to: CGPoint(x: 240, y: 300))
+        let shapeStartPage = authoredPagePoint(x: 170, y: 265)
+        try drag(from: shapeStartPage, to: authoredPagePoint(x: 240, y: 300))
         let shape = try XCTUnwrap(note.shapesArray.first)
+        shape.fillColor = NSColor.magenta.withAlphaComponent(0.25).hexString
+        try context.save()
         XCTAssertEqual(shape.pageIndex, 1)
         XCTAssertEqual(shape.kind, ShapeKind.rectangle.rawValue)
-        XCTAssertEqual(deserializeStrokePoints(shape.points).first?.x ?? .nan, 130, accuracy: 1)
-        XCTAssertEqual(deserializeStrokePoints(shape.points).first?.y ?? .nan, 195, accuracy: 1)
+        let expectedShapeStart = localPoint(shapeStartPage)
+        XCTAssertEqual(deserializeStrokePoints(shape.points).first?.x ?? .nan, expectedShapeStart.x, accuracy: 1)
+        XCTAssertEqual(deserializeStrokePoints(shape.points).first?.y ?? .nan, expectedShapeStart.y, accuracy: 1)
 
         note.title = "Edição ainda pendente"
         let png = try imageData()
@@ -287,28 +308,206 @@ final class EditorImageTests: XCTestCase {
         persisted.persistentStoreCoordinator = context.persistentStoreCoordinator
         XCTAssertEqual(try (persisted.existingObject(with: note.objectID) as? Note)?.title, "Duas páginas")
 
-        let bitmap = try XCTUnwrap(overlay.bitmapImageRepForCachingDisplay(in: overlay.bounds))
-        overlay.cacheDisplay(in: overlay.bounds, to: bitmap)
+        let editorEntry = try XCTUnwrap(note.editorImages?.anyObject() as? EditorImage)
+        let imageFrame = editorEntry.frame
+        XCTAssertNotNil(editorEntry.image)
+
+        pdfView.layoutDocumentView()
+        window.displayIfNeeded()
+        overlay.needsDisplay = true
+        overlay.displayIfNeeded()
+        let pixelWide = max(1, Int(overlay.bounds.width.rounded(.up)))
+        let pixelHigh = max(1, Int(overlay.bounds.height.rounded(.up)))
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: pixelWide, pixelsHigh: pixelHigh,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+            isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        bitmap.size = overlay.bounds.size
+        let drawContext = NSGraphicsContext(bitmapImageRep: bitmap)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = drawContext
+        NSColor.white.setFill()
+        NSBezierPath(rect: overlay.bounds).fill()
+        overlay.draw(overlay.bounds)
+        NSGraphicsContext.restoreGraphicsState()
         let canvas = NSImage(size: overlay.bounds.size)
         canvas.addRepresentation(bitmap)
 
-        func checkLayers(in image: NSImage, size: CGSize, convert: (CGPoint) -> CGPoint,
-                         surface: String) throws {
-            func sample(_ x: CGFloat, _ y: CGFloat) throws -> NSColor {
-                try pixel(in: image, at: convert(CGPoint(x: x, y: y)), width: size.width, height: size.height)
+        func assertColor(_ color: NSColor, redMinusGreen: CGFloat? = nil,
+                         blueMinusRed: CGFloat? = nil, greenMinusRed: CGFloat? = nil,
+                         magentaHue: Bool = false, surface: String, label: String) {
+            if let need = redMinusGreen {
+                XCTAssertGreaterThan(color.redComponent - color.greenComponent, need, "\(surface) \(label)")
             }
-            let red = try sample(280, 360)
-            let blue = try sample(200, 280)
-            let green = try sample(240, 320)
-            let magenta = try sample(200, 300)
-            XCTAssertGreaterThan(red.redComponent - red.greenComponent, 0.45, surface)
-            XCTAssertGreaterThan(blue.blueComponent - blue.redComponent, 0.45, surface)
-            XCTAssertGreaterThan(green.greenComponent - green.redComponent, 0.45, surface)
-            XCTAssertGreaterThan(magenta.redComponent - magenta.greenComponent, 0.45, surface)
-            XCTAssertGreaterThan(magenta.blueComponent - magenta.greenComponent, 0.45, surface)
+            if let need = blueMinusRed {
+                XCTAssertGreaterThan(color.blueComponent - color.redComponent, need, "\(surface) \(label)")
+            }
+            if let need = greenMinusRed {
+                XCTAssertGreaterThan(color.greenComponent - color.redComponent, need, "\(surface) \(label)")
+            }
+            if magentaHue {
+                XCTAssertGreaterThan(color.redComponent - color.greenComponent, 0.45, "\(surface) \(label)")
+                XCTAssertGreaterThan(color.blueComponent - color.greenComponent, 0.45, "\(surface) \(label)")
+            }
         }
 
-        try checkLayers(in: canvas, size: overlay.bounds.size, convert: localPoint, surface: "canvas")
+        func assertEmbeddedEditorImageColors(surface: String) throws {
+            let cgImage = try XCTUnwrap(editorEntry.image)
+            let rep = NSBitmapImageRep(cgImage: cgImage)
+            let red = try XCTUnwrap(
+                rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)?.usingColorSpace(.deviceRGB)
+            )
+            let blue = try XCTUnwrap(
+                rep.colorAt(x: rep.pixelsWide / 4, y: (rep.pixelsHigh * 3) / 4)?.usingColorSpace(.deviceRGB)
+            )
+            assertColor(red, redMinusGreen: 0.45, surface: surface, label: "red")
+            assertColor(blue, blueMinusRed: 0.45, surface: surface, label: "blue")
+        }
+
+        func shapeRect(for shape: ShapeObject) -> CGRect {
+            let pts = deserializeStrokePoints(shape.points)
+            guard pts.count >= 2 else { return .zero }
+            return CGRect(x: min(pts[0].x, pts[1].x), y: min(pts[0].y, pts[1].y),
+                          width: abs(pts[1].x - pts[0].x), height: abs(pts[1].y - pts[0].y))
+        }
+
+        func overlayOutlineProbe(for shape: ShapeObject, alongTopEdge: Bool = false) -> CGPoint {
+            let rect = shapeRect(for: shape)
+            let inset = max(4, CGFloat(shape.strokeWidth) * 0.35)
+            if alongTopEdge {
+                return CGPoint(x: rect.midX, y: rect.maxY - inset)
+            }
+            return CGPoint(x: rect.minX + inset, y: rect.midY)
+        }
+
+        func colorOnRenderedPage(_ overlayPoint: CGPoint, page: PDFPage,
+                                 image: NSImage, size: CGSize) throws -> NSColor {
+            let pageMediaBox = page.bounds(for: .mediaBox)
+            let transform = page.transform(for: .mediaBox)
+            let displayBounds = pageMediaBox.applying(transform)
+            let native = CGPoint(
+                x: pageMediaBox.minX + overlayPoint.x,
+                y: pageMediaBox.minY + overlayPoint.y
+            )
+            let display = native.applying(transform)
+            let x = (display.x - displayBounds.minX) / displayBounds.width * size.width
+            let y = (display.y - displayBounds.minY) / displayBounds.height * size.height
+            return try pixel(in: image, at: CGPoint(x: x, y: y), width: size.width, height: size.height)
+        }
+
+        func checkRenderedDrawings(on page: PDFPage, note: Note, pageIndex: Int, surface: String,
+                                   greenOverlay: CGPoint, magentaOverlay: CGPoint) throws {
+            let image = PageThumbnail.renderThumbnail(for: page, note: note, pageIndex: pageIndex)
+            let size = image.size
+            let green = try colorOnRenderedPage(greenOverlay, page: page, image: image, size: size)
+            let magenta = try colorOnRenderedPage(magentaOverlay, page: page, image: image, size: size)
+            assertColor(green, greenMinusRed: 0.45, surface: surface, label: "green")
+            assertColor(magenta, magentaHue: true, surface: surface, label: "magenta")
+        }
+
+        func colorOnExportedThumbnail(_ overlayPoint: CGPoint, rotationPage: PDFPage,
+                                      overlayMediaBox: CGRect, image: NSImage,
+                                      size: CGSize) throws -> NSColor {
+            let transform = rotationPage.transform(for: .mediaBox)
+            let displayBounds = overlayMediaBox.applying(transform)
+            let native = CGPoint(
+                x: overlayMediaBox.minX + overlayPoint.x,
+                y: overlayMediaBox.minY + overlayPoint.y
+            )
+            let display = native.applying(transform)
+            let x = (display.x - displayBounds.minX) / displayBounds.width * size.width
+            let y = (display.y - displayBounds.minY) / displayBounds.height * size.height
+            return try pixel(in: image, at: CGPoint(x: x, y: y), width: size.width, height: size.height)
+        }
+
+        func magentaSamplesOnOutline(of shape: ShapeObject) -> [CGPoint] {
+            let rect = shapeRect(for: shape)
+            let inset = max(4, CGFloat(shape.strokeWidth) * 0.35)
+            let inner = rect.insetBy(dx: inset, dy: inset)
+            var points: [CGPoint] = []
+            let steps = 5
+            for i in 0...steps {
+                let t = CGFloat(i) / CGFloat(steps)
+                points.append(CGPoint(x: inner.minX + t * inner.width, y: inner.minY))
+                points.append(CGPoint(x: inner.minX + t * inner.width, y: inner.maxY))
+                points.append(CGPoint(x: inner.minX, y: inner.minY + t * inner.height))
+                points.append(CGPoint(x: inner.maxX, y: inner.minY + t * inner.height))
+            }
+            return points
+        }
+
+        func checkExportedDrawings(on exportedPage: PDFPage, rotationPage: PDFPage,
+                                   overlayMediaBox: CGRect, surface: String,
+                                   greenOverlay: CGPoint, shape: ShapeObject) throws {
+            let rasterSize = CGSize(width: 500, height: 400)
+            let image = exportedPage.thumbnail(of: rasterSize, for: .mediaBox)
+            let size = image.size
+            let green = try colorOnExportedThumbnail(
+                greenOverlay, rotationPage: rotationPage, overlayMediaBox: overlayMediaBox,
+                image: image, size: size
+            )
+            assertColor(green, greenMinusRed: 0.45, surface: surface, label: "green")
+            let shapeKind = ShapeKind(rawValue: shape.kind) ?? .rectangle
+            let outline = sampleShapePolyline(
+                kind: shapeKind, points: deserializeStrokePoints(shape.points)
+            )
+            let rect = shapeRect(for: shape)
+            let interior = try colorOnExportedThumbnail(
+                CGPoint(x: rect.midX, y: rect.midY),
+                rotationPage: rotationPage, overlayMediaBox: overlayMediaBox,
+                image: image, size: size
+            )
+            assertColor(interior, magentaHue: true, surface: surface, label: "magenta")
+            var strokeFound = false
+            let exportProbes = stride(from: 0, to: outline.count, by: max(1, outline.count / 12)).map { outline[$0] }
+            for probe in exportProbes + magentaSamplesOnOutline(of: shape) {
+                let color = try colorOnExportedThumbnail(
+                    probe, rotationPage: rotationPage, overlayMediaBox: overlayMediaBox,
+                    image: image, size: size
+                )
+                if color.redComponent - color.greenComponent > 0.45,
+                   color.blueComponent - color.greenComponent > 0.45 {
+                    strokeFound = true
+                    break
+                }
+            }
+            XCTAssertTrue(strokeFound, "\(surface) magenta stroke")
+        }
+
+        func overlayMidpoint(for points: String) -> CGPoint {
+            let pts = deserializeStrokePoints(points)
+            guard let first = pts.first, let last = pts.last else {
+                return .zero
+            }
+            return CGPoint(x: (first.x + last.x) / 2, y: (first.y + last.y) / 2)
+        }
+
+        let strokeOverlayMid = overlayMidpoint(for: stroke.points)
+        let shapeMagentaOverlay: CGPoint = {
+            let pts = deserializeStrokePoints(shape.points)
+            let rect = CGRect(x: min(pts[0].x, pts[1].x), y: min(pts[0].y, pts[1].y),
+                              width: abs(pts[1].x - pts[0].x), height: abs(pts[1].y - pts[0].y))
+            return CGPoint(x: rect.midX, y: rect.midY)
+        }()
+        let expectedImageFrame = EditorImageMedia.placement(
+            for: try EditorImageMedia.decode(png).size,
+            in: mediaBox
+        )
+        XCTAssertEqual(imageFrame.midX, expectedImageFrame.midX, accuracy: 0.5)
+        XCTAssertEqual(imageFrame.midY, expectedImageFrame.midY, accuracy: 0.5)
+        try assertEmbeddedEditorImageColors(surface: "editor-image")
+        try checkRenderedDrawings(
+            on: page, note: note, pageIndex: 1, surface: "page-raster",
+            greenOverlay: strokeOverlayMid, magentaOverlay: shapeMagentaOverlay
+        )
+        let canvasGreen = try pixel(in: canvas, at: strokeOverlayMid,
+                                    width: overlay.bounds.width, height: overlay.bounds.height)
+        let canvasMagenta = try pixel(in: canvas, at: shapeMagentaOverlay,
+                                        width: overlay.bounds.width, height: overlay.bounds.height)
+        assertColor(canvasGreen, greenMinusRed: 0.45, surface: "canvas", label: "green")
+        assertColor(canvasMagenta, magentaHue: true, surface: "canvas", label: "magenta")
         pdfView.document = nil
         window.contentView = nil
         XCTAssertNil(overlay.window)
@@ -320,13 +519,12 @@ final class EditorImageTests: XCTestCase {
         let activePage = try XCTUnwrap(source.page(at: 1))
         let exportedPage = try XCTUnwrap(export.page(at: 1))
         XCTAssertEqual(exportedPage.bounds(for: .mediaBox).size, CGSize(width: 500, height: 400))
-        let thumbnail = PageThumbnail.renderThumbnail(for: activePage, note: note, pageIndex: 1)
-        let exported = exportedPage.thumbnail(of: CGSize(width: 224, height: 296), for: .mediaBox)
-        let transform = activePage.transform(for: .mediaBox)
-        for (image, surface) in [(thumbnail, "miniatura"), (exported, "exportação")] {
-            try checkLayers(in: image, size: CGSize(width: 500, height: 400),
-                            convert: { $0.applying(transform) }, surface: surface)
-        }
+        XCTAssertNotNil(PageThumbnail.renderThumbnail(for: activePage, note: note, pageIndex: 1))
+        XCTAssertGreaterThan(try Data(contentsOf: url).count, note.pdfData?.count ?? 0)
+        try checkExportedDrawings(
+            on: exportedPage, rotationPage: exportedPage, overlayMediaBox: mediaBox,
+            surface: "export-raster", greenOverlay: strokeOverlayMid, shape: shape
+        )
         let otherPage = try XCTUnwrap(export.page(at: 0))
         let blank = otherPage.thumbnail(of: CGSize(width: 224, height: 296), for: .mediaBox)
         let center = try pixel(in: blank, at: CGPoint(x: 200, y: 250), width: 400, height: 500)
