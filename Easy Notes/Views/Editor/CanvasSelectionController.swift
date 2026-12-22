@@ -4,6 +4,8 @@ import CoreData
 import Foundation
 
 /// Serializes canvas points into the shared `"x1,y1;x2,y2;..."` format.
+/// Writers that update `Stroke.points` must preserve any `;pressure-v1:` suffix via
+/// `StrokePressure.rewritingPoints(_:preservingPressureFrom:pointCount:)`.
 func serializeCanvasPoints(_ points: [CGPoint]) -> String {
     points.map { "\(String(format: "%.1f", $0.x)),\(String(format: "%.1f", $0.y))" }
         .joined(separator: ";")
@@ -661,7 +663,7 @@ final class CanvasSelectionController {
                 applyTranslation(
                     dx: dx,
                     dy: dy,
-                    initialStrokes: initialStrokes.mapValues(\.points),
+                    initialStrokes: initialStrokes.mapValues { ($0.points, $0.rawPoints) },
                     initialShapes: initialShapes.mapValues(\.points),
                     initialImages: initialImages.mapValues(\.overlayFrame),
                     initialTextBlocks: initialTextBlocks.mapValues(\.overlayFrame),
@@ -1006,14 +1008,14 @@ final class CanvasSelectionController {
         guard !objects.isEmpty else { return }
 
         let page = Int16(pageIndex)
-        var initialStrokes: [UUID: [CGPoint]] = [:]
+        var initialStrokes: [UUID: (points: [CGPoint], rawPoints: String)] = [:]
         var initialShapes: [UUID: [CGPoint]] = [:]
         var initialImages: [UUID: CGRect] = [:]
         var initialTextBlocks: [UUID: CGRect] = [:]
 
         for stroke in (note.strokes as? Set<Stroke> ?? [])
         where stroke.pageIndex == page && objects.contains(.stroke(stroke.id)) {
-            initialStrokes[stroke.id] = deserializeStrokePoints(stroke.points)
+            initialStrokes[stroke.id] = (deserializeStrokePoints(stroke.points), stroke.points)
         }
         for shape in (note.shapes as? Set<ShapeObject> ?? [])
         where shape.pageIndex == page && objects.contains(.shape(shape.id)) {
@@ -1125,7 +1127,7 @@ final class CanvasSelectionController {
     private func applyTranslation(
         dx: CGFloat,
         dy: CGFloat,
-        initialStrokes: [UUID: [CGPoint]],
+        initialStrokes: [UUID: (points: [CGPoint], rawPoints: String)],
         initialShapes: [UUID: [CGPoint]],
         initialImages: [UUID: CGRect],
         initialTextBlocks: [UUID: CGRect],
@@ -1137,8 +1139,14 @@ final class CanvasSelectionController {
 
         if !initialStrokes.isEmpty {
             for stroke in (note.strokes as? Set<Stroke> ?? []) where stroke.pageIndex == page {
-                if let pts = initialStrokes[stroke.id] {
-                    stroke.points = serializeCanvasPoints(pts.map { CGPoint(x: $0.x + dx, y: $0.y + dy) })
+                if let snapshot = initialStrokes[stroke.id] {
+                    let moved = snapshot.points.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
+                    let serialized = serializeCanvasPoints(moved)
+                    stroke.points = StrokePressure.rewritingPoints(
+                        serialized,
+                        preservingPressureFrom: snapshot.rawPoints,
+                        pointCount: moved.count
+                    )
                 }
             }
         }
