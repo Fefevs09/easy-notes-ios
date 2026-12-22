@@ -126,9 +126,10 @@
 				};
 			};
 			buildConfigurationList = 11793CC52FC4A1D700CF8713 /* Build configuration list for PBXProject "Easy Notes" */;
-			developmentRegion = en;
+			developmentRegion = "pt-BR";
 			hasScannedForEncodings = 0;
 			knownRegions = (
+				"pt-BR",
 				en,
 				Base,
 			);

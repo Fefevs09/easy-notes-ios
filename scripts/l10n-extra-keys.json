@@ -1,0 +1,56 @@
+{
+  "keys": [
+    {
+      "key": "%lld nota",
+      "interpolated": true,
+      "plural": true,
+      "en_one": "%lld note",
+      "en_other": "%lld notes"
+    },
+    {
+      "key": "%lld traço",
+      "interpolated": true,
+      "plural": true,
+      "en_one": "%lld stroke",
+      "en_other": "%lld strokes"
+    },
+    {
+      "key": "%lld página",
+      "interpolated": true,
+      "plural": true,
+      "en_one": "%lld page",
+      "en_other": "%lld pages"
+    },
+    {
+      "key": "%lld de %lld nota",
+      "interpolated": true,
+      "plural": true,
+      "en_one": "%lld of %lld note",
+      "en_other": "%lld of %lld notes"
+    },
+    {
+      "key": "nota",
+      "category": "plural_unit"
+    },
+    {
+      "key": "notas",
+      "category": "plural_unit"
+    },
+    {
+      "key": "traço",
+      "category": "plural_unit"
+    },
+    {
+      "key": "traços",
+      "category": "plural_unit"
+    },
+    {
+      "key": "página",
+      "category": "plural_unit"
+    },
+    {
+      "key": "páginas",
+      "category": "plural_unit"
+    }
+  ]
+}
