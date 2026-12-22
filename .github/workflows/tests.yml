@@ -1,0 +1,76 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  macos-tests:
+    timeout-minutes: 60
+    runs-on: macos-26
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 26.2
+        id: xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.2.app
+          xcodebuild -version
+          xcodebuild -showsdks
+          {
+            echo "version<<EOF"
+            xcodebuild -version | awk 'NR==1 {print $2}'
+            echo EOF
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Restore DerivedData cache
+        id: deriveddata-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: DerivedData
+          key: ${{ runner.os }}-xcode-${{ steps.xcode.outputs.version }}-${{ hashFiles('**/*.swift', '**/*.pbxproj') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode-${{ steps.xcode.outputs.version }}-
+            ${{ runner.os }}-xcode-
+            ${{ runner.os }}-
+
+      - name: Run macOS test suite
+        run: |
+          set -o pipefail
+          arch=arm64
+          if [[ "$(uname -m)" == "x86_64" ]]; then
+            arch=x86_64
+          fi
+          xcodebuild test \
+            -project 'Easy Notes.xcodeproj' \
+            -scheme 'Easy Notes' \
+            -destination "platform=macOS,arch=${arch}" \
+            -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            -parallel-testing-enabled NO \
+            2>&1 | tee xcodebuild-test.log
+
+      - name: Save DerivedData cache
+        if: always() && steps.deriveddata-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: DerivedData
+          key: ${{ steps.deriveddata-cache.outputs.cache-primary-key }}
+
+      - name: Upload xcresult on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcresult-${{ github.run_id }}
+          path: DerivedData/Logs/Test/*.xcresult
+          if-no-files-found: warn
