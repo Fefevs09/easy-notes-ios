@@ -53,6 +53,32 @@ struct ContentView: View {
             guard viewModel.selectedNote != nil else { return }
             canvasVM.openQuickToolsMenu()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .tabletEasyNotesAction)) { notification in
+            guard viewModel.selectedNote != nil,
+                  let action = notification.userInfo?["action"] as? TabletEasyNotesAction else { return }
+            switch action {
+            case .toggleEraser:
+                if canvasVM.activeTool == .eraser && canvasVM.isDrawingMode {
+                    canvasVM.selectTool(.fountainPen)
+                } else {
+                    canvasVM.selectTool(.eraser)
+                }
+            case .openRadialMenu:
+                canvasVM.openQuickToolsMenu()
+            case .undo:
+                NSApp.sendAction(#selector(UndoManager.undo), to: nil, from: nil)
+            case .redo:
+                NSApp.sendAction(#selector(UndoManager.redo), to: nil, from: nil)
+            case .selectTool(let tool):
+                canvasVM.selectTool(tool)
+            case .toggleReadingMode:
+                if canvasVM.isDrawingMode {
+                    canvasVM.enableReadingMode()
+                } else {
+                    canvasVM.isDrawingMode = true
+                }
+            }
+        }
         .alert("Falha ao renomear nota", isPresented: Binding(
             get: { viewModel.titleSaveError != nil },
             set: { if !$0 { viewModel.titleSaveError = nil } }

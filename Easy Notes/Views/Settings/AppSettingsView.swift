@@ -5,6 +5,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case general
     case appearance
     case pensAndColors
+    case tablet
     case paperAndNotes
     case storage
     case export
@@ -17,6 +18,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .general: return "Geral"
         case .appearance: return "Aparência"
         case .pensAndColors: return "Canetas e Cores"
+        case .tablet: return "Mesa Digitalizadora"
         case .paperAndNotes: return "Papel e Notas"
         case .storage: return "Armazenamento"
         case .export: return "Exportação"
@@ -29,6 +31,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .general: return "slider.horizontal.3"
         case .appearance: return "paintpalette"
         case .pensAndColors: return "pencil.tip"
+        case .tablet: return "rectangle.and.pencil.and.ellipsis"
         case .paperAndNotes: return "doc.text"
         case .storage: return "externaldrive"
         case .export: return "square.and.arrow.up"
@@ -39,7 +42,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     var sectionTitle: String? {
         switch self {
         case .general, .appearance: return nil
-        case .pensAndColors, .paperAndNotes: return "CANETAS E DESENHO"
+        case .pensAndColors, .tablet, .paperAndNotes: return "CANETAS E DESENHO"
         case .storage, .export: return "DADOS E EXPORTAÇÃO"
         case .about: return "APLICATIVO"
         }
@@ -53,6 +56,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             return ["aparencia", "aparência", "tema", "temas", "claro", "escuro", "sistema", "esquema", "cores", "contraste", "opacidade", "interface", "lavanda", "salvia", "sálvia", "terracota", "oceano", "ambar", "âmbar"]
         case .pensAndColors:
             return ["caneta", "canetas", "cor", "cores", "marca-texto", "marcador", "borracha", "espessura", "pressão", "sensibilidade", "mesa digitalizadora", "atalho", "presets", "paleta", "radial", "menu radial", "ferramentas rapidas", "ferramentas rápidas", "pressionar", "segurar"]
+        case .tablet:
+            return ["mesa", "digitalizadora", "wacom", "caneta", "atalho", "permissoes", "permissões", "monitor", "tela", "driver"]
         case .paperAndNotes:
             return ["papel", "notas", "grade", "linhas", "quadriculado", "pontos", "orientacao", "orientação", "vertical", "horizontal", "nova nota"]
         case .storage:
@@ -79,6 +84,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
 struct AppSettingsView: View {
     @EnvironmentObject var settings: AppSettingsStore
+    @EnvironmentObject var tabletDriver: TabletDriverManager
     @EnvironmentObject var viewModel: NoteViewModel
 
     @State private var selectedTab: SettingsTab = .appearance
@@ -341,6 +347,8 @@ struct AppSettingsView: View {
                         appearanceSection
                     case .pensAndColors:
                         pensAndColorsSection
+                    case .tablet:
+                        TabletSettingsView()
                     case .paperAndNotes:
                         paperAndNotesSection
                     case .storage:

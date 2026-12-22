@@ -13,6 +13,7 @@ struct Easy_NotesApp: App {
     @StateObject private var viewModel: NoteViewModel
     @StateObject private var welcome = WelcomeState.shared
     @StateObject private var settings = AppSettingsStore.shared
+    @StateObject private var tabletDriver = TabletDriverManager.shared
     
     init() {
         let context = CoreDataStack.shared.viewContext
@@ -41,6 +42,8 @@ struct Easy_NotesApp: App {
             .environment(\.managedObjectContext, coreDataStack.viewContext)
             .environmentObject(viewModel)
             .environmentObject(settings)
+            .environmentObject(tabletDriver)
+            .onAppear { tabletDriver.startIfEnabled() }
             .tint(PixelTheme.accent)
             .contrast(settings.interfaceContrast)
             .preferredColorScheme(settings.appearanceMode.preferredColorScheme)
@@ -62,6 +65,7 @@ struct Easy_NotesApp: App {
             AppSettingsView()
                 .environmentObject(settings)
                 .environmentObject(viewModel)
+                .environmentObject(tabletDriver)
                 .tint(PixelTheme.accent)
                 .contrast(settings.interfaceContrast)
         }

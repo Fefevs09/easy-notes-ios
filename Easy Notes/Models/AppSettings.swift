@@ -296,6 +296,7 @@ public final class AppSettingsStore: ObservableObject {
         public static let defaultExportDirectoryPath = "easyNotes.settings.defaultExportDirectoryPath"
         public static let defaultExportDirectoryBookmark = "easyNotes.settings.defaultExportDirectoryBookmark"
         public static let includePaperGridInExport = "easyNotes.settings.includePaperGridInExport"
+        public static let tabletDriverSettings = "easyNotes.settings.tabletDriverSettings"
     }
 
     public static let contrastRange: ClosedRange<Double> = 0.80...1.20
@@ -451,6 +452,10 @@ public final class AppSettingsStore: ObservableObject {
         didSet { persist(includePaperGridInExport, forKey: Keys.includePaperGridInExport) }
     }
 
+    @Published public var tabletDriverSettings: TabletDriverSettings {
+        didSet { if !isReloading, let data = try? JSONEncoder().encode(tabletDriverSettings) { defaults.set(data, forKey: Keys.tabletDriverSettings) } }
+    }
+
     public init(defaults: UserDefaults = .standard, syncsGlobalTheme: Bool = false) {
         self.defaults = defaults
         self.syncsGlobalTheme = syncsGlobalTheme
@@ -507,6 +512,7 @@ public final class AppSettingsStore: ObservableObject {
         self.defaultExportDirectoryPath = Self.normalizedOptionalPath(defaults.string(forKey: Keys.defaultExportDirectoryPath))
         self.defaultExportDirectoryBookmark = defaults.data(forKey: Keys.defaultExportDirectoryBookmark)
         self.includePaperGridInExport = defaults.object(forKey: Keys.includePaperGridInExport) as? Bool ?? true
+        self.tabletDriverSettings = defaults.data(forKey: Keys.tabletDriverSettings).flatMap { try? JSONDecoder().decode(TabletDriverSettings.self, from: $0) } ?? .defaultSettings
 
         self.isReloading = false
 
@@ -623,6 +629,7 @@ public final class AppSettingsStore: ObservableObject {
         defaultExportDirectoryPath = nil
         defaultExportDirectoryBookmark = nil
         includePaperGridInExport = true
+        tabletDriverSettings = .defaultSettings
     }
 
     // MARK: - Persistence Helpers
